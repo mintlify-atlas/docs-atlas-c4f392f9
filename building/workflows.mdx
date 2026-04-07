@@ -1,0 +1,308 @@
+---
+title: Workflows and moderation
+description: Creating workflows, assigning workflow tasks, using the workflow admin, moderating content, and writing custom workflow task types in Wagtail.
+---
+
+Wagtail's workflow system provides a moderation pipeline for content. A **Workflow** is a sequence of **Tasks**. Pages (and other models) are submitted to a workflow, which routes them through each task in order. Tasks are approved or rejected by designated users before content reaches publication.
+
+## Concepts
+
+<CardGroup cols={2}>
+  <Card title="Workflow" icon="list-ul">
+    An ordered sequence of tasks. Assigned to pages in the page tree. Multiple pages can share the same workflow.
+  </Card>
+  <Card title="Task" icon="square-check">
+    A single step in a workflow. Wagtail ships with `GroupApprovalTask`. Custom task types can be added.
+  </Card>
+  <Card title="WorkflowState" icon="arrows-rotate">
+    Records the progress of a specific page revision through a specific workflow. Created each time a page is submitted.
+  </Card>
+  <Card title="TaskState" icon="clipboard">
+    Records the outcome of a single task within a WorkflowState — in progress, approved, rejected, or cancelled.
+  </Card>
+</CardGroup>
+
+## Setting up workflows in the admin
+
+<Steps>
+  <Step title="Create tasks">
+    Go to **Settings → Workflow tasks** and click **Add a task**. For a `GroupApprovalTask`, select which groups can approve or reject at this step.
+  </Step>
+  <Step title="Create a workflow">
+    Go to **Settings → Workflows** and click **Add a workflow**. Give it a name, then add and order the tasks you created.
+  </Step>
+  <Step title="Assign the workflow to pages">
+    On the workflow edit page, use the **Pages** section to assign the workflow to one or more pages in the tree. The workflow propagates to all pages beneath the assigned pages.
+  </Step>
+</Steps>
+
+## Moderating content
+
+When a page editor saves a page and clicks **Submit for moderation**, a `WorkflowState` is created and the first task becomes active. Users in the relevant approval group see a banner on the page edit view and on the admin dashboard.
+
+Moderators can:
+- **Approve** — advance the page to the next task, or publish it if this was the final task.
+- **Reject** — send the page back to the editor with an optional comment.
+- **Cancel** — cancel the workflow entirely.
+
+<Note>
+Without Publish permission, editors cannot publish directly. Submitting to a workflow is the only way for their changes to go live.
+</Note>
+
+## Built-in task type: `GroupApprovalTask`
+
+`GroupApprovalTask` is Wagtail's only built-in task type. Any user in the specified groups can approve or reject the task.
+
+```python
+# This task type is managed entirely through the admin UI.
+# No code is needed unless you are creating a custom task type.
+from wagtail.models import GroupApprovalTask
+```
+
+## Custom task types
+
+You can create your own task types by subclassing `Task`. Instances of your custom task type can then be created and managed in the Wagtail admin.
+
+### Defining the model
+
+```python
+# models.py
+
+from django.conf import settings
+from django.db import models
+from wagtail.models import Task
+
+
+class UserApprovalTask(Task):
+    """A task that can only be approved by a single specific user."""
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=False,
+    )
+
+    # Fields to expose in the admin task creation form
+    admin_form_fields = Task.admin_form_fields + ['user']
+
+    # Prevent the assigned user from being changed after creation,
+    # since that would invalidate existing history logs
+    admin_form_readonly_on_edit_fields = Task.admin_form_readonly_on_edit_fields + ['user']
+```
+
+<Tip>
+Custom tasks follow the same pattern as pages: they are concrete Django models. Call `task.specific` to access the subclass instance and its custom fields.
+</Tip>
+
+### Custom `TaskState`
+
+If your task needs to store per-instance state (for example, a reviewer rating), subclass `TaskState`:
+
+```python
+# models.py
+
+from wagtail.models import Task, TaskState
+
+
+class UserApprovalTaskState(TaskState):
+    pass  # add custom fields here
+
+
+class UserApprovalTask(Task):
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True)
+    admin_form_fields = Task.admin_form_fields + ['user']
+
+    # Point to the custom task state class
+    task_state_class = UserApprovalTaskState
+```
+
+### Customizing behavior
+
+Override any of the following methods on your `Task` subclass:
+
+<AccordionGroup>
+  <Accordion title="user_can_access_editor / user_can_lock / user_can_unlock">
+    Return `True` to grant users who would normally lack the permission to perform that action. Returning `False` does **not** revoke permissions users already have.
+
+    ```python
+    def user_can_access_editor(self, obj, user):
+        return user == self.user
+    ```
+  </Accordion>
+
+  <Accordion title="locked_for_user">
+    Return `True` to make the page read-only for the given user. `GroupApprovalTask` uses this to lock the page for users outside the approval group.
+
+    ```python
+    def locked_for_user(self, obj, user):
+        return user != self.user
+    ```
+  </Accordion>
+
+  <Accordion title="lock_class">
+    An attribute (not a method) that specifies the lock class used when the task is locked. Must inherit from `wagtail.locks.WorkflowLock`:
+
+    ```python
+    from wagtail.locks import WorkflowLock
+    from wagtail.models import Task
+
+    class MyWorkflowLock(WorkflowLock):
+        def get_message(self, user):
+            return f"{user}, you shall not pass!"
+
+    class UserApprovalTask(Task):
+        lock_class = MyWorkflowLock
+    ```
+  </Accordion>
+
+  <Accordion title="get_actions">
+    Return a list of `(action_name, verbose_name, requires_modal)` tuples. Each tuple defines an action button shown to the reviewer. Set `requires_modal=True` to prompt for additional data before the action is submitted.
+
+    ```python
+    def get_actions(self, obj, user):
+        if user == self.user:
+            return [
+                ('approve', "Approve", False),
+                ('reject', "Reject", False),
+                ('cancel', "Cancel", False),
+            ]
+        return []
+    ```
+  </Accordion>
+
+  <Accordion title="on_action">
+    Execute the logic for a given action name. Called by Wagtail when the reviewer clicks an action button:
+
+    ```python
+    def on_action(self, task_state, user, action_name):
+        if action_name == 'cancel':
+            return task_state.workflow_state.cancel(user=user)
+        return super().on_action(task_state, user, action_name)
+    ```
+  </Accordion>
+
+  <Accordion title="get_task_states_user_can_moderate">
+    Return a `TaskState` queryset for items the user can currently moderate. Used to populate the admin dashboard moderation queue.
+
+    ```python
+    def get_task_states_user_can_moderate(self, user, **kwargs):
+        if user == self.user:
+            return TaskState.objects.filter(
+                status=TaskState.STATUS_IN_PROGRESS,
+                task=self.task_ptr,
+            )
+        return TaskState.objects.none()
+    ```
+  </Accordion>
+
+  <Accordion title="get_description">
+    A class method returning a human-readable description shown in the admin task type picker:
+
+    ```python
+    @classmethod
+    def get_description(cls):
+        from django.utils.translation import gettext_lazy as _
+        return _("Can be approved only by the specifically assigned user")
+    ```
+  </Accordion>
+</AccordionGroup>
+
+## Workflow notifications
+
+Wagtail sends email notifications on workflow submission, approval, and rejection out of the box. To add notifications for a custom task, subclass `EmailNotificationMixin` and `Notifier`, then connect to a workflow signal.
+
+```python
+# mail.py
+
+from wagtail.admin.mail import EmailNotificationMixin, Notifier
+from wagtail.models import TaskState
+from .models import UserApprovalTaskState, UserApprovalTask
+
+
+class BaseUserApprovalTaskStateEmailNotifier(EmailNotificationMixin, Notifier):
+
+    def __init__(self):
+        super().__init__((UserApprovalTaskState, TaskState))
+
+    def can_handle(self, instance, **kwargs):
+        if super().can_handle(instance, **kwargs) and isinstance(instance.task.specific, UserApprovalTask):
+            return not TaskState.objects.filter(
+                workflow_state=instance.workflow_state,
+                task=instance.task,
+                status=TaskState.STATUS_CANCELLED,
+            ).exists()
+        return False
+
+    def get_context(self, task_state, **kwargs):
+        context = super().get_context(task_state, **kwargs)
+        context['object'] = task_state.workflow_state.content_object
+        context['task'] = task_state.task.specific
+        return context
+
+    def get_recipient_users(self, task_state, **kwargs):
+        return {task_state.task.specific.user}
+
+
+class UserApprovalTaskStateSubmissionEmailNotifier(BaseUserApprovalTaskStateEmailNotifier):
+    notification = 'submitted'
+```
+
+Connect the notifier to the `task_submitted` signal in your app's `ready()` method:
+
+```python
+# signal_handlers.py
+
+from wagtail.signals import task_submitted
+from .mail import UserApprovalTaskStateSubmissionEmailNotifier
+
+task_submission_email_notifier = UserApprovalTaskStateSubmissionEmailNotifier()
+
+def register_signal_handlers():
+    task_submitted.connect(
+        task_submission_email_notifier,
+        dispatch_uid='user_approval_task_submitted_email_notification',
+    )
+```
+
+```python
+# apps.py
+
+from django.apps import AppConfig
+
+class MyAppConfig(AppConfig):
+    name = 'myappname'
+
+    def ready(self):
+        from .signal_handlers import register_signal_handlers
+        register_signal_handlers()
+```
+
+## How `get_task_types` works
+
+Wagtail discovers available task types at startup by walking all concrete subclasses of `Task`:
+
+```python
+# wagtail/workflows.py
+
+TASK_TYPES = []
+
+def get_concrete_descendants(model_class, inclusive=True):
+    """Retrieves non-abstract descendants of the given model class."""
+    subclasses = model_class.__subclasses__()
+    if subclasses:
+        for subclass in subclasses:
+            yield from get_concrete_descendants(subclass)
+    if inclusive and not model_class._meta.abstract:
+        yield model_class
+
+def get_task_types(task_class=None):
+    from wagtail.models import Task
+    global TASK_TYPES
+    if TASK_TYPES:
+        return TASK_TYPES
+    TASK_TYPES = list(get_concrete_descendants(Task, inclusive=False))
+    return TASK_TYPES
+```
+
+Your custom task model will appear automatically in the admin task type chooser once its migrations are applied, with no additional registration needed.

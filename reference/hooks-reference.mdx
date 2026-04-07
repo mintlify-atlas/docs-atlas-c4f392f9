@@ -1,0 +1,869 @@
+---
+title: "Hooks reference"
+description: "Complete reference for all Wagtail hooks. Use hooks to customize admin behavior, page serving, menus, rich text, and more by registering callables in wagtail_hooks.py."
+---
+
+Wagtail hooks let you register functions that run at specific points during Wagtail's execution. On startup, Wagtail scans every installed app for a `wagtail_hooks.py` file and executes it.
+
+## Registering a hook
+
+Use the `@hooks.register` decorator to register a hook:
+
+```python
+from wagtail import hooks
+
+@hooks.register('name_of_hook')
+def my_hook_function(arg1, arg2):
+    # your code here
+    pass
+```
+
+You can also call `hooks.register` as a plain function:
+
+```python
+hooks.register('name_of_hook', my_hook_function)
+```
+
+### Controlling execution order
+
+Pass the `order` parameter to control when your hook runs relative to others. Lower values run first.
+
+```python
+@hooks.register('name_of_hook', order=-1)  # runs before built-in Wagtail hooks
+def my_early_hook(arg1, arg2):
+    pass
+
+@hooks.register('name_of_hook', order=1)   # runs after built-in Wagtail hooks
+def my_late_hook(arg1, arg2):
+    pass
+```
+
+If `order` is not specified, hooks run in the order their apps appear in `INSTALLED_APPS`.
+
+### Testing hooks
+
+Register hooks temporarily for a single test using `hooks.register_temporarily`:
+
+<CodeGroup>
+
+```python decorator
+def my_hook_function():
+    pass
+
+class MyHookTest(TestCase):
+    @hooks.register_temporarily('name_of_hook', my_hook_function)
+    def test_my_hook_function(self):
+        pass
+```
+
+```python context manager
+def my_hook_function():
+    pass
+
+with hooks.register_temporarily('name_of_hook', my_hook_function):
+    # hook is registered here
+    pass
+# hook is unregistered here
+```
+
+```python multiple hooks
+with hooks.register_temporarily([
+    ('hook_name', my_hook),
+    ('hook_name', my_other_hook),
+]):
+    pass
+```
+
+</CodeGroup>
+
+<Note>
+For customizations that only affect model-level behavior — such as calling an external service when a page is saved — Django signals are often a better fit than hooks, because signals fire regardless of how the action was triggered.
+</Note>
+
+---
+
+## Appearance hooks
+
+### `get_avatar_url`
+
+Specify a custom avatar image for a user in the Wagtail admin.
+
+**Signature:** `get_avatar_url(user, size) -> str | None`
+
+<AccordionGroup>
+  <Accordion title="Parameters">
+    - `user` — the user object
+    - `size` — an integer representing the requested pixel size of the avatar
+  </Accordion>
+  <Accordion title="Return value">
+    Return a URL string to use as the avatar, or `None` to fall back to the default behavior.
+  </Accordion>
+  <Accordion title="Example">
+    ```python
+    from datetime import datetime
+    from wagtail import hooks
+
+    @hooks.register('get_avatar_url')
+    def get_profile_avatar(user, size):
+        today = datetime.now()
+        if today.month == 12 and today.day == 25:
+            return '/static/images/santa.png'
+        return None
+    ```
+  </Accordion>
+</AccordionGroup>
+
+---
+
+## Admin module hooks
+
+### `construct_homepage_panels`
+
+Add or remove panels from the Wagtail admin homepage. The callable receives a `request` object and a list of panel objects and should modify the list in place.
+
+Panel objects are template components with an additional `order` property (integer). Default panels use integers between `100` and `300`.
+
+**Signature:** `construct_homepage_panels(request, panels) -> None`
+
+```python
+from django.utils.html import format_html
+from wagtail.admin.ui.components import Component
+from wagtail import hooks
+
+class WelcomePanel(Component):
+    order = 50
+
+    def render_html(self, parent_context):
+        return format_html(
+            '<section class="panel summary nice-padding">'
+            '<h3>Welcome to the admin homepage.</h3>'
+            '</section>'
+        )
+
+@hooks.register('construct_homepage_panels')
+def add_welcome_panel(request, panels):
+    panels.append(WelcomePanel())
+```
+
+---
+
+### `construct_homepage_summary_items`
+
+Add or remove items from the site summary bar on the admin homepage. The callable receives a `request` object and a list of `SummaryItem` instances and should modify the list in place.
+
+**Signature:** `construct_homepage_summary_items(request, summary_items) -> None`
+
+`SummaryItem` extends `Component` and adds:
+- `order` — integer position in the sequence
+- `is_shown()` — returns a boolean indicating whether to display the item
+
+---
+
+### `construct_main_menu`
+
+Modify the Wagtail admin navigation menu just before it is rendered. The callable receives a `request` and a list of `menu_items` and should modify the list in place.
+
+**Signature:** `construct_main_menu(request, menu_items) -> None`
+
+<Warning>
+Items added via `construct_main_menu` skip the `is_shown` permission check. Use `register_admin_menu_item` instead when adding new items.
+</Warning>
+
+```python
+from wagtail import hooks
+
+@hooks.register('construct_main_menu')
+def hide_explorer_from_frank(request, menu_items):
+    if request.user.username == 'frank':
+        menu_items[:] = [item for item in menu_items if item.name != 'explorer']
+```
+
+---
+
+### `construct_settings_menu`
+
+Like `construct_main_menu`, but modifies the **Settings** sub-menu.
+
+**Signature:** `construct_settings_menu(request, menu_items) -> None`
+
+---
+
+### `construct_reports_menu`
+
+Like `construct_main_menu`, but modifies the **Reports** sub-menu.
+
+**Signature:** `construct_reports_menu(request, menu_items) -> None`
+
+---
+
+### `construct_help_menu`
+
+Like `construct_main_menu`, but modifies the **Help** sub-menu.
+
+**Signature:** `construct_help_menu(request, menu_items) -> None`
+
+---
+
+### `register_admin_menu_item`
+
+Add an item to the Wagtail admin navigation menu. The callable must return an instance of `wagtail.admin.menu.MenuItem`.
+
+**Signature:** `register_admin_menu_item() -> MenuItem`
+
+<AccordionGroup>
+  <Accordion title="MenuItem constructor arguments">
+    - `label` — display text in the menu
+    - `url` — the admin URL to link to (usually via `reverse()`)
+    - `name` *(optional)* — internal identifier; defaults to the slugified label
+    - `icon_name` *(optional)* — icon shown next to the label
+    - `classname` *(optional)* — additional CSS classes on the link element
+    - `order` *(optional)* — integer position in the menu
+  </Accordion>
+  <Accordion title="Example">
+    ```python
+    from django.urls import reverse
+    from wagtail import hooks
+    from wagtail.admin.menu import MenuItem
+
+    @hooks.register('register_admin_menu_item')
+    def register_frank_menu_item():
+        return MenuItem('Frank', reverse('frank'), icon_name='folder-inverse', order=10000)
+    ```
+  </Accordion>
+</AccordionGroup>
+
+Use `wagtail.admin.menu.AdminOnlyMenuItem` instead of `MenuItem` to restrict the item to superusers.
+
+---
+
+### `register_settings_menu_item`
+
+Like `register_admin_menu_item`, but adds the item to the **Settings** sub-menu.
+
+---
+
+### `register_reports_menu_item`
+
+Like `register_admin_menu_item`, but adds the item to the **Reports** sub-menu.
+
+---
+
+### `register_help_menu_item`
+
+Like `register_admin_menu_item`, but adds the item to the **Help** sub-menu.
+
+---
+
+### `register_admin_urls`
+
+Register additional URL patterns for the Wagtail admin. The callable must return a list of Django URL patterns.
+
+**Signature:** `register_admin_urls() -> list`
+
+```python
+from django.http import HttpResponse
+from django.urls import path
+from wagtail import hooks
+
+def admin_view(request):
+    return HttpResponse("Hello from a custom admin view", content_type="text/plain")
+
+@hooks.register('register_admin_urls')
+def urlconf_time():
+    return [
+        path('my-custom-page/', admin_view, name='my_custom_page'),
+    ]
+```
+
+---
+
+### `register_admin_viewset`
+
+Register a `ViewSet` or `ViewSetGroup` instance to the admin. The callable must return a `ViewSet` / `ViewSetGroup` instance, or a list of them.
+
+**Signature:** `register_admin_viewset() -> ViewSet | ViewSetGroup | list`
+
+```python
+from .views import CalendarViewSet
+
+@hooks.register('register_admin_viewset')
+def register_viewset():
+    return CalendarViewSet()
+```
+
+---
+
+### `register_admin_search_area`
+
+Add an entry to the **Other Searches** section of the Wagtail admin search. The callable must return a `wagtail.admin.search.SearchArea` instance.
+
+**Signature:** `register_admin_search_area() -> SearchArea`
+
+<AccordionGroup>
+  <Accordion title="SearchArea constructor arguments">
+    - `label` — text shown in the search option box
+    - `url` — target search page URL
+    - `name` *(optional)* — internal identifier; defaults to slugified label
+    - `icon_name` *(optional)* — icon shown next to the label
+    - `classname` *(optional)* — additional CSS classes on the link
+    - `attrs` *(optional)* — additional HTML attributes on the link
+    - `order` *(optional)* — integer position in the list
+  </Accordion>
+  <Accordion title="Example">
+    ```python
+    from django.urls import reverse
+    from wagtail import hooks
+    from wagtail.admin.search import SearchArea
+
+    @hooks.register('register_admin_search_area')
+    def register_frank_search_area():
+        return SearchArea('Frank', reverse('frank'), icon_name='folder-inverse', order=10000)
+    ```
+  </Accordion>
+</AccordionGroup>
+
+---
+
+### `register_permissions`
+
+Return a `QuerySet` of `Permission` objects to be shown in the Groups administration area.
+
+**Signature:** `register_permissions() -> QuerySet`
+
+```python
+from django.contrib.auth.models import Permission
+from wagtail import hooks
+
+@hooks.register('register_permissions')
+def register_permissions():
+    return Permission.objects.filter(
+        content_type__app_label='blog',
+        codename__in=['view_post', 'add_post', 'change_post', 'delete_post']
+    )
+```
+
+---
+
+## Editor interface hooks
+
+### `register_rich_text_features`
+
+Register new rich text feature identifiers that can be used in `RichTextField` and `RichTextBlock` definitions. See the rich text features documentation for full usage details.
+
+**Signature:** `register_rich_text_features(features) -> None`
+
+---
+
+### `insert_global_admin_css`
+
+Inject CSS files or `<style>` blocks into every admin page.
+
+**Signature:** `insert_global_admin_css() -> str`
+
+```python
+from django.utils.html import format_html
+from django.templatetags.static import static
+from wagtail import hooks
+
+@hooks.register('insert_global_admin_css')
+def global_admin_css():
+    return format_html('<link rel="stylesheet" href="{}">', static('my/wagtail/theme.css'))
+```
+
+---
+
+### `insert_editor_js`
+
+Inject JavaScript into page, snippet, and `ModelViewSet` editing views.
+
+**Signature:** `insert_editor_js() -> str`
+
+```python
+from django.templatetags.static import static
+from django.utils.html import format_html, format_html_join
+from wagtail import hooks
+
+@hooks.register('insert_editor_js')
+def editor_js():
+    js_files = ['js/my-editor-enhancement.js']
+    return format_html_join(
+        '\n',
+        '<script src="{}"></script>',
+        ((static(filename),) for filename in js_files)
+    )
+```
+
+---
+
+### `insert_global_admin_js`
+
+Inject JavaScript into every admin page.
+
+**Signature:** `insert_global_admin_js() -> str`
+
+```python
+from django.utils.html import format_html
+from wagtail import hooks
+
+@hooks.register('insert_global_admin_js')
+def global_admin_js():
+    return format_html(
+        '<script src="{}"></script>',
+        'https://cdnjs.cloudflare.com/ajax/libs/three.js/r74/three.js'
+    )
+```
+
+---
+
+## Editor workflow hooks
+
+### `before_create_page`
+
+Called at the start of the **create page** view for both `GET` and `POST` requests.
+
+**Signature:** `before_create_page(request, parent_page, page_class) -> HttpResponse | None`
+
+Returning an object with a `status_code` attribute causes Wagtail to use it as the response and skip the rest of the view.
+
+```python
+from wagtail import hooks
+from .models import AwesomePage
+
+@hooks.register('before_create_page')
+def before_create_page(request, parent_page, page_class):
+    if page_class == AwesomePage:
+        return create_awesome_page(request, parent_page)
+```
+
+---
+
+### `after_create_page`
+
+Called after a `Page` has been saved to the database (as a published page or a revision).
+
+**Signature:** `after_create_page(request, page) -> HttpResponse | None`
+
+Returning an object with a `status_code` attribute overrides Wagtail's default redirect to the Explorer page.
+
+```python
+from django.http import HttpResponse
+from wagtail import hooks
+
+@hooks.register('after_create_page')
+def do_after_page_create(request, page):
+    return HttpResponse("Congrats on making content!", content_type="text/plain")
+```
+
+---
+
+### `before_edit_page`
+
+Called at the start of the **edit page** view for both `GET` and `POST` requests.
+
+**Signature:** `before_edit_page(request, page) -> HttpResponse | None`
+
+---
+
+### `after_edit_page`
+
+Called after a `Page` has been updated.
+
+**Signature:** `after_edit_page(request, page) -> HttpResponse | None`
+
+---
+
+### `before_publish_page`
+
+Called before a page is published via the create or edit view.
+
+**Signature:** `before_publish_page(request, page) -> HttpResponse | None`
+
+<Note>
+This hook only fires when publishing through the create/edit views. For any publish regardless of source, use Django's `pre_save` signal.
+</Note>
+
+---
+
+### `after_publish_page`
+
+Called after a page is published via the create or edit view.
+
+**Signature:** `after_publish_page(request, page) -> HttpResponse | None`
+
+<Note>
+This hook only fires when publishing through the create/edit views. For any publish regardless of source, use Django's `post_save` signal.
+</Note>
+
+---
+
+### `before_unpublish_page`
+
+Called before a page is unpublished via the unpublish view.
+
+**Signature:** `before_unpublish_page(request, page) -> HttpResponse | None`
+
+---
+
+### `after_unpublish_page`
+
+Called after a page is unpublished via the unpublish view.
+
+**Signature:** `after_unpublish_page(request, page) -> HttpResponse | None`
+
+---
+
+### `before_delete_page`
+
+Called at the start of the **delete page** view for both `GET` and `POST` requests.
+
+**Signature:** `before_delete_page(request, page) -> HttpResponse | None`
+
+```python
+from django.shortcuts import redirect
+from wagtail import hooks
+from wagtail.admin import messages
+from .models import AwesomePage
+
+@hooks.register('before_delete_page')
+def before_delete_page(request, page):
+    if request.method == 'POST' and page.specific_class in [AwesomePage]:
+        messages.warning(request, "Awesome pages cannot be deleted, only unpublished")
+        return redirect('wagtailadmin_pages:delete', page.pk)
+```
+
+---
+
+### `after_delete_page`
+
+Called after a page is deleted through the deletion view.
+
+**Signature:** `after_delete_page(request, page) -> HttpResponse | None`
+
+---
+
+### `before_copy_page` / `after_copy_page`
+
+Called at the start and end of the **copy page** view.
+
+- `before_copy_page(request, page) -> HttpResponse | None`
+- `after_copy_page(request, page, new_page) -> HttpResponse | None`
+
+---
+
+### `before_move_page` / `after_move_page`
+
+Called at the start and end of the **move page** view.
+
+- `before_move_page(request, page, destination) -> HttpResponse | None`
+- `after_move_page(request, page) -> HttpResponse | None`
+
+---
+
+### `register_page_action_menu_item`
+
+Add an item to the action popup menu on the page create/edit views. The callable must return a `wagtail.admin.action_menu.ActionMenuItem` instance.
+
+**Signature:** `register_page_action_menu_item() -> ActionMenuItem`
+
+<AccordionGroup>
+  <Accordion title="ActionMenuItem attributes">
+    - `order` — integer (default `100`); the item with the lowest order becomes the default action
+    - `label` — displayed text
+    - `name` — value of the submit button's `name` attribute
+    - `icon_name` — icon shown next to the label
+    - `classname` — CSS class on the button element
+    - `get_url(context)` — returns a URL or `None` (causes a form submit)
+    - `is_shown(context)` — returns a boolean; hides the item when `False`
+  </Accordion>
+  <Accordion title="Example">
+    ```python
+    from wagtail import hooks
+    from wagtail.admin.action_menu import ActionMenuItem
+
+    class GuacamoleMenuItem(ActionMenuItem):
+        name = 'action-guacamole'
+        label = "Guacamole"
+
+        def get_url(self, context):
+            return "https://www.youtube.com/watch?v=dNJdJIwCF_Y"
+
+    @hooks.register('register_page_action_menu_item')
+    def register_guacamole_menu_item():
+        return GuacamoleMenuItem(order=10)
+    ```
+  </Accordion>
+</AccordionGroup>
+
+---
+
+### `construct_page_action_menu`
+
+Modify the complete list of action menu items on the page create/edit views. The callable receives `menu_items` (list), `request`, and a context dict, and should modify the list in place.
+
+**Signature:** `construct_page_action_menu(menu_items, request, context) -> None`
+
+```python
+from wagtail import hooks
+
+@hooks.register('construct_page_action_menu')
+def remove_submit_to_moderator(menu_items, request, context):
+    menu_items[:] = [item for item in menu_items if item.name != 'action-submit']
+```
+
+---
+
+## Page serving hooks
+
+### `before_serve_page`
+
+Called just before Wagtail calls `page.serve()`. If the callable returns an `HttpResponse`, that response is sent to the user immediately.
+
+**Signature:** `before_serve_page(page, request, serve_args, serve_kwargs) -> HttpResponse | None`
+
+```python
+from django.http import HttpResponse
+from wagtail import hooks
+
+@hooks.register('before_serve_page')
+def block_googlebot(page, request, serve_args, serve_kwargs):
+    if request.META.get('HTTP_USER_AGENT') == 'GoogleBot':
+        return HttpResponse("<h1>bad googlebot no cookie</h1>")
+```
+
+---
+
+### `on_serve_page`
+
+Wraps the page serving chain, allowing you to modify both the request and the response. The callable must accept the next function in the chain and return a new function that wraps it.
+
+**Signature:** `on_serve_page(next_serve_page) -> callable`
+
+```python
+from wagtail import hooks
+
+@hooks.register('on_serve_page')
+def add_custom_headers(next_serve_page):
+    def wrapper(page, request, args, kwargs):
+        response = next_serve_page(page, request, args, kwargs)
+        response['X-Custom-Header'] = 'value'
+        return response
+    return wrapper
+```
+
+---
+
+## Chooser hooks
+
+### `construct_page_chooser_queryset`
+
+Customize the page listing `QuerySet` in the page chooser view.
+
+**Signature:** `construct_page_chooser_queryset(pages, request) -> QuerySet`
+
+```python
+from wagtail import hooks
+
+@hooks.register('construct_page_chooser_queryset')
+def show_my_pages_only(pages, request):
+    return pages.filter(owner=request.user)
+```
+
+---
+
+### `construct_document_chooser_queryset`
+
+Customize the document listing `QuerySet` in the document chooser view.
+
+**Signature:** `construct_document_chooser_queryset(documents, request) -> QuerySet`
+
+---
+
+### `construct_image_chooser_queryset`
+
+Customize the image listing `QuerySet` in the image chooser view.
+
+**Signature:** `construct_image_chooser_queryset(images, request) -> QuerySet`
+
+---
+
+### `construct_snippet_chooser_queryset`
+
+Customize the snippet listing `QuerySet` in the snippet chooser view.
+
+**Signature:** `construct_snippet_chooser_queryset(snippets, request) -> QuerySet`
+
+---
+
+## Page explorer hooks
+
+### `construct_explorer_page_queryset`
+
+Customize the page listing `QuerySet` in the page explorer.
+
+**Signature:** `construct_explorer_page_queryset(parent_page, pages, request) -> QuerySet`
+
+```python
+from wagtail import hooks
+
+@hooks.register('construct_explorer_page_queryset')
+def show_my_profile_only(parent_page, pages, request):
+    if parent_page.slug == 'user-profiles':
+        return pages.filter(owner=request.user)
+    return pages
+```
+
+---
+
+### `register_page_listing_buttons`
+
+Add buttons to the actions list for a page in the page explorer.
+
+**Signature:** `register_page_listing_buttons(page, user, next_url=None) -> iterable`
+
+```python
+from wagtail import hooks
+from wagtail.admin import widgets as wagtailadmin_widgets
+
+@hooks.register('register_page_listing_buttons')
+def page_listing_buttons(page, user, next_url=None):
+    yield wagtailadmin_widgets.ListingButton(
+        'A page listing button',
+        '/goes/to/a/url/',
+        priority=10
+    )
+```
+
+---
+
+### `construct_page_listing_buttons`
+
+Modify the final list of page listing buttons in the page explorer. The callable receives `buttons` (list), `page`, `user`, and a `context` dict, and should modify the list in place.
+
+**Signature:** `construct_page_listing_buttons(buttons, page, user, context=None) -> None`
+
+---
+
+## Snippets hooks
+
+### `before_create_snippet` / `after_create_snippet`
+
+Called at the start and end of the create snippet view.
+
+- `before_create_snippet(request, instance) -> HttpResponse | None`
+- `after_create_snippet(request, instance) -> HttpResponse | None`
+
+---
+
+### `before_edit_snippet` / `after_edit_snippet`
+
+Called at the start and end of the edit snippet view.
+
+- `before_edit_snippet(request, instance) -> HttpResponse | None`
+- `after_edit_snippet(request, instance) -> HttpResponse | None`
+
+---
+
+### `before_delete_snippet` / `after_delete_snippet`
+
+Called at the start and end of the delete snippet view. `instances` is a list of model instances.
+
+- `before_delete_snippet(request, instances) -> HttpResponse | None`
+- `after_delete_snippet(request, instances) -> HttpResponse | None`
+
+---
+
+### `register_snippet_action_menu_item`
+
+Add an item to the action menu on snippet create/edit views. The callable receives the snippet model class and must return an `ActionMenuItem` instance.
+
+**Signature:** `register_snippet_action_menu_item(model) -> ActionMenuItem`
+
+---
+
+### `construct_snippet_action_menu`
+
+Modify the final list of action menu items on snippet create/edit views.
+
+**Signature:** `construct_snippet_action_menu(menu_items, request, context) -> None`
+
+---
+
+## Bulk action hooks
+
+### `register_bulk_action`
+
+Register a new bulk action. Must be registered with a subclass of `BulkAction`.
+
+**Signature:** `register_bulk_action` (decorator on a `BulkAction` subclass)
+
+```python
+from wagtail.admin.views.bulk_action import BulkAction
+from wagtail import hooks
+
+@hooks.register('register_bulk_action')
+class CustomBulkAction(BulkAction):
+    display_name = "Custom action"
+    action_type = "custom_action"
+    aria_label = "Do custom action"
+    template_name = "/path/to/template"
+    models = [MyModel]
+
+    @classmethod
+    def execute_action(cls, objects, **kwargs):
+        for obj in objects:
+            do_something(obj)
+        return len(objects), 0
+```
+
+---
+
+### `before_bulk_action` / `after_bulk_action`
+
+Called immediately before and after a bulk action's `execute_action` method runs.
+
+**Signature:** `before_bulk_action(request, action_type, objects, action_class_instance) -> HttpResponse | None`
+
+---
+
+## Document serving hooks
+
+### `before_serve_document`
+
+Called when Wagtail is about to serve a document. If the callable returns an `HttpResponse`, it is sent immediately instead of serving the document.
+
+**Signature:** `before_serve_document(document, request) -> HttpResponse | None`
+
+<Note>
+This hook is skipped when `WAGTAILDOCS_SERVE_METHOD` is set to `'direct'`.
+</Note>
+
+---
+
+## Audit log hooks
+
+### `register_log_actions`
+
+Register new action types in the audit log.
+
+**Signature:** `register_log_actions(actions) -> None`
+
+```python
+from django.utils.translation import gettext_lazy as _
+from wagtail import hooks
+
+@hooks.register('register_log_actions')
+def additional_log_actions(actions):
+    actions.register_action('myapp.echo', _('Echo'), _('Sent an echo'))
+```
+
+---
+
+## Image hooks
+
+### `register_image_operations`
+
+Register custom image operations (rendition filters) called on startup.
+
+**Signature:** `register_image_operations() -> None`
+
+See the custom image filters documentation for full usage.

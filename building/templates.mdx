@@ -1,0 +1,363 @@
+---
+title: Writing templates
+description: How to write Wagtail templates using Django template tags, the wagtailuserbar, child page loops, page.specific, and Jinja2 support.
+---
+
+Wagtail uses Django's templating language. Every page model in `models.py` maps to an HTML template file derived from the model's name. `CamelCase` names are converted to `snake_case`: a `BlogPage` model expects a `blog_page.html` template.
+
+```
+name_of_project/
+    name_of_app/
+        templates/
+            name_of_app/
+                blog_page.html
+        models.py
+```
+
+## Page context
+
+Page fields are accessed with Django's `{{ double-brace }}` notation, prefixed with `page.`:
+
+```html
+{{ page.title }}
+{{ page.author }}
+```
+
+`request` is also available in all page templates and contains Django's standard request object.
+
+<Note>
+A custom context variable name can be configured on the page model via `Page.context_object_name`. When set, `page` remains available as a fallback for shared templates.
+</Note>
+
+## Template tags and filters
+
+Load Wagtail's template tag libraries with `{% load %}`, just like any Django tag library.
+
+<Tabs>
+  <Tab title="Images">
+
+### `{% image %}`
+
+Inserts an `<img>` element with `src`, `width`, `height`, and `alt` attributes. The resize rule is applied on the fly.
+
+```html
+{% load wagtailimages_tags %}
+
+{% image page.photo width-400 %}
+
+{# Square thumbnail #}
+{% image page.photo fill-80x80 %}
+```
+
+### `{% picture %}`
+
+Generates a `<picture>` element with multiple format sources and a fallback `<img>`.
+
+```html
+{% load wagtailimages_tags %}
+
+{% picture page.photo format-{avif,webp,jpeg} width-400 %}
+```
+
+### `{% srcset_image %}`
+
+Generates an `<img>` with a `srcset` attribute for responsive images.
+
+```html
+{% load wagtailimages_tags %}
+
+{% srcset_image page.photo width-{400,800} sizes="(max-width: 600px) 400px, 80vw" %}
+```
+
+Combine with `picture` for multiple formats **and** sizes:
+
+```html
+{% picture page.photo format-{avif,webp,jpeg} width-{400,800} sizes="80vw" %}
+```
+
+  </Tab>
+  <Tab title="Rich text">
+
+### `{{ value|richtext }}`
+
+Renders a `RichTextField` value as safe HTML, expanding internal image embeds and page links stored by the Wagtail editor.
+
+```html
+{% load wagtailcore_tags %}
+
+{{ page.body|richtext }}
+```
+
+<Warning>
+Only apply the `richtext` filter to fields declared as `RichTextField`. Applying it to plain text strings is unnecessary and may double-escape content.
+</Warning>
+
+#### Responsive embeds
+
+Wagtail does not impose styles on embedded media. To make embeds resize with their container, enable `WAGTAILEMBEDS_RESPONSIVE_HTML = True` in your project settings. This wraps embeds in a `responsive-object` class with an inline `padding-bottom` style:
+
+```css
+.responsive-object {
+    position: relative;
+}
+
+.responsive-object iframe,
+.responsive-object object,
+.responsive-object embed {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+}
+```
+
+  </Tab>
+  <Tab title="URLs">
+
+### `{% pageurl %}`
+
+Returns a relative URL for a page if it is on the same site as the current page, or an absolute URL otherwise.
+
+```html
+{% load wagtailcore_tags %}
+
+<a href="{% pageurl page.get_parent %}">Back to index</a>
+```
+
+A `fallback` argument accepts a URL string, a named URL route, or an object with `get_absolute_url`:
+
+```html
+{% for publication in page.related_publications.all %}
+    <li>
+        <a href="{% pageurl publication.detail_page fallback='coming_soon' %}">
+            {{ publication.title }}
+        </a>
+    </li>
+{% endfor %}
+```
+
+### `{% fullpageurl %}`
+
+Always returns an absolute URL (`https://example.com/foo/bar/`). Useful for `<meta>` tags.
+
+```html
+{% load wagtailcore_tags %}
+
+<meta property="og:url" content="{% fullpageurl page %}" />
+```
+
+### `{% slugurl %}`
+
+Resolves a page by its slug. Prefers pages within the current site; falls back to any matching page across all sites.
+
+```html
+{% load wagtailcore_tags %}
+
+<a href="{% slugurl 'news' %}">News index</a>
+```
+
+  </Tab>
+  <Tab title="Static files">
+
+### `{% static %}`
+
+Load assets from your app's `static/` directory. Paths are relative to the app's static root.
+
+```html
+{% load static %}
+
+<img src="{% static "name_of_app/myimage.jpg" %}" alt="My image"/>
+```
+
+Place static files in a subdirectory named after the app to avoid collisions with other apps or Wagtail's own assets.
+
+  </Tab>
+</Tabs>
+
+## The Wagtail user bar
+
+The `{% wagtailuserbar %}` tag renders a contextual flyout menu for logged-in editors. It provides shortcuts to edit the current page, add a child page, view the page in the explorer, or jump to the Wagtail admin.
+
+Place the tag near the top of `<body>`, after any skip links and before navigation:
+
+```html
+{% load wagtailuserbar %}
+
+<body>
+    <a href="#content">Skip to content</a>
+    {% wagtailuserbar %}
+    <nav>...</nav>
+    <main id="content">...</main>
+</body>
+```
+
+<Tip>
+Positioning the user bar early in the DOM makes it reachable via keyboard navigation without requiring users to tab through the entire page.
+</Tip>
+
+### Positioning
+
+Pass a position string to override the default bottom-right placement:
+
+```html
+{% wagtailuserbar 'top-left' %}
+{% wagtailuserbar 'top-right' %}
+{% wagtailuserbar 'bottom-left' %}
+{% wagtailuserbar 'bottom-right' %}
+```
+
+Or use CSS to position the Web Component directly:
+
+```css
+wagtail-userbar::part(userbar) {
+    bottom: 30px;
+}
+```
+
+To customize which items appear, use the [`construct_wagtail_userbar`](/building/hooks) hook.
+
+## Including child pages
+
+Use standard Django ORM calls inside the page's `get_context` method to pass child pages to the template:
+
+```python
+# models.py
+from wagtail.models import Page
+
+class BlogIndexPage(Page):
+    def get_context(self, request, *args, **kwargs):
+        context = super().get_context(request, *args, **kwargs)
+        context['posts'] = self.get_children().live().order_by('-first_published_at')
+        return context
+```
+
+In the template, iterate over the queryset:
+
+```html
+{% for post in posts %}
+    <h2><a href="{% pageurl post %}">{{ post.title }}</a></h2>
+{% endfor %}
+```
+
+## Using `page.specific`
+
+`get_children()` returns base `Page` instances. Call `.specific` to access the subclass instance and its custom fields:
+
+```html
+{% for child in page.get_children.live %}
+    <p>{{ child.specific.intro }}</p>
+{% endfor %}
+```
+
+<Note>
+Calling `.specific` on each item in a loop triggers one database query per item. Use `.specific_bulk()` or `select_related` when rendering large lists to avoid N+1 queries.
+</Note>
+
+## Multi-site support
+
+### `{% wagtail_site %}`
+
+Returns the `Site` object for the current request:
+
+```html
+{% load wagtailcore_tags %}
+
+{% wagtail_site as current_site %}
+<p>You are on: {{ current_site.site_name }}</p>
+```
+
+## Preview vs. live
+
+Wagtail sets `request.is_preview` when a page is being previewed in the admin. Use this to suppress analytics or other tracking code during preview:
+
+```html
+{% if not request.is_preview %}
+    <script>
+        {# Google Analytics or similar #}
+    </script>
+{% endif %}
+```
+
+If the page supports multiple preview modes, `request.preview_mode` identifies the active mode.
+
+## Template fragment caching
+
+Django's `{% cache %}` tag is unsafe in Wagtail because it can serve cached preview content to real visitors. Use Wagtail's alternatives instead.
+
+<CodeGroup>
+
+```html wagtailcache — preview-aware cache
+{% load wagtail_cache %}
+
+{% wagtailcache 500 sidebar %}
+    <!-- sidebar content -->
+{% endwagtailcache %}
+```
+
+```html wagtailpagecache — page- and site-aware cache
+{% load wagtail_cache %}
+
+{% wagtailpagecache 500 hero %}
+    <!-- hero content -->
+{% endwagtailpagecache %}
+```
+
+</CodeGroup>
+
+`{% wagtailpagecache %}` automatically keys the cache on the current page's `cache_key` and the site ID, so it is invalidated whenever the page is updated.
+
+To invalidate a fragment programmatically:
+
+```python
+from django.core.cache import cache
+from wagtail.coreutils import make_wagtail_template_fragment_key
+
+key = make_wagtail_template_fragment_key("hero", page, site)
+cache.delete(key)
+```
+
+## Jinja2 support
+
+Wagtail's template tags are available as Jinja2 extensions. Configure Django to load both template backends:
+
+```python
+# settings.py
+
+TEMPLATES = [
+    {
+        "BACKEND": "django.template.backends.django.DjangoTemplates",
+        # ... existing Django template config ...
+    },
+    {
+        'BACKEND': 'django.template.backends.jinja2.Jinja2',
+        'APP_DIRS': True,
+        'OPTIONS': {
+            'extensions': [
+                'wagtail.jinja2tags.core',
+                'wagtail.admin.jinja2tags.userbar',
+                'wagtail.images.jinja2tags.images',
+            ],
+        },
+    },
+]
+```
+
+Jinja2 templates must be placed in a `jinja2/` subdirectory of your app. For example: `events/jinja2/events/event_page.html`.
+
+<Warning>
+In Jinja2, `self` is reserved. Use `page` to refer to the current page, `value` for stream blocks, and `field_panel` for field panels — not `self`.
+</Warning>
+
+The equivalent Jinja2 calls for each tag are:
+
+| Django tag | Jinja2 equivalent |
+|---|---|
+| `{% pageurl page %}` | `{{ pageurl(page) }}` |
+| `{% fullpageurl page %}` | `{{ fullpageurl(page) }}` |
+| `{% slugurl 'news' %}` | `{{ slugurl("news") }}` |
+| `{% image page.photo width-400 %}` | `{{ image(page.photo, "width-400") }}` |
+| `{{ page.body\|richtext }}` | `{{ page.body\|richtext }}` |
+| `{% wagtailuserbar %}` | `{{ wagtailuserbar() }}` |
+| `{% wagtail_site as s %}` | `{{ wagtail_site().site_name }}` |
+| `{% include_block page.body %}` | `{% include_block page.body %}` |

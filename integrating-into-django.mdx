@@ -1,0 +1,244 @@
+---
+title: "Integrating into Django"
+description: "Add Wagtail to an existing Django project by updating INSTALLED_APPS, middleware, URLs, and running migrations."
+---
+
+If you already have a Django project, you can add Wagtail to it without using the `wagtail start` scaffold. This guide covers every configuration change required.
+
+<Note>
+  Even if you are integrating Wagtail into an existing project, it is worth working through the [Quickstart](/quickstart) first. Seeing the scaffolded project makes the configuration steps easier to understand.
+</Note>
+
+## Install the package
+
+Wagtail is compatible with Django 5.2 and 6.0. Install it from PyPI:
+
+```bash
+pip install wagtail
+```
+
+Or add it to your existing requirements file. Wagtail installs [Pillow](https://pillow.readthedocs.io/) as a dependency, which requires **libjpeg** and **zlib**. See [Pillow's platform-specific installation instructions](https://pillow.readthedocs.io/en/stable/installation/building-from-source.html#external-libraries) if you encounter build errors.
+
+## Update settings
+
+### INSTALLED_APPS
+
+Add the following apps to `INSTALLED_APPS` in your `settings.py`:
+
+```python
+INSTALLED_APPS = [
+    # ... your existing apps ...
+
+    'wagtail.contrib.forms',
+    'wagtail.contrib.redirects',
+    'wagtail.embeds',
+    'wagtail.sites',
+    'wagtail.users',
+    'wagtail.snippets',
+    'wagtail.documents',
+    'wagtail.images',
+    'wagtail.search',
+    'wagtail.admin',
+    'wagtail',
+
+    'modelcluster',
+    'taggit',
+]
+```
+
+<Warning>
+  All of the `wagtail.*` apps listed above are required. Omitting any of them will cause import errors or missing admin functionality.
+</Warning>
+
+### Middleware
+
+Add the redirect middleware to your `MIDDLEWARE` list. It should come after Django's session and authentication middleware:
+
+```python
+MIDDLEWARE = [
+    # ... your existing middleware ...
+    'wagtail.contrib.redirects.middleware.RedirectMiddleware',
+]
+```
+
+### Static and media files
+
+Add `STATIC_ROOT` if your project does not already have one:
+
+```python
+STATIC_ROOT = BASE_DIR / "static"
+```
+
+Add `MEDIA_ROOT` and `MEDIA_URL` if they are not already set:
+
+```python
+MEDIA_ROOT = BASE_DIR / "media"
+MEDIA_URL = '/media/'
+```
+
+### Form field limit
+
+Wagtail's page editor can generate forms with many fields. Increase Django's default form field limit to avoid errors with complex page models:
+
+```python
+DATA_UPLOAD_MAX_NUMBER_FIELDS = 10_000
+```
+
+### Wagtail-specific settings
+
+Set the site name displayed in the Wagtail admin dashboard:
+
+```python
+WAGTAIL_SITE_NAME = 'My Example Site'
+```
+
+Set the base URL used when generating absolute URLs in notification emails:
+
+```python
+WAGTAILADMIN_BASE_URL = 'https://example.com'
+```
+
+<Note>
+  `WAGTAILADMIN_BASE_URL` is not strictly required, but without it Wagtail falls back to the request hostname. This can produce unusable URLs in emails sent from background tasks where no request is available.
+</Note>
+
+Optionally, restrict the file extensions allowed for document uploads. Omitting this setting allows all file types, which may present a security risk if untrusted users can upload files:
+
+```python
+WAGTAILDOCS_EXTENSIONS = ['csv', 'docx', 'key', 'odt', 'pdf', 'pptx', 'rtf', 'txt', 'xlsx', 'zip']
+```
+
+## Update URL configuration
+
+Add the following imports and URL patterns to your `urls.py`:
+
+```python
+from django.urls import path, include
+
+from wagtail.admin import urls as wagtailadmin_urls
+from wagtail import urls as wagtail_urls
+from wagtail.documents import urls as wagtaildocs_urls
+
+urlpatterns = [
+    # ... your existing URL patterns ...
+    path('cms/', include(wagtailadmin_urls)),
+    path('documents/', include(wagtaildocs_urls)),
+    path('pages/', include(wagtail_urls)),
+    # ...
+]
+```
+
+<Note>
+  The paths above (`/cms/`, `/documents/`, `/pages/`) are suggestions. Adjust them to fit your project's URL scheme. If Wagtail's admin conflicts with an existing `/admin/` route, the `/cms/` prefix shown here avoids the clash.
+</Note>
+
+**URL routing explained:**
+
+| URL include | Purpose |
+|---|---|
+| `wagtailadmin_urls` | The Wagtail editorial admin interface. Separate from `django.contrib.admin`. |
+| `wagtaildocs_urls` | Serves uploaded document files. Omit this if you do not use Wagtail's document management. |
+| `wagtail_urls` | Serves Wagtail pages. Place this last in `urlpatterns` so it does not override more specific patterns. |
+
+If you want Wagtail to handle all URLs (including the root), place it at the end with an empty path:
+
+```python
+urlpatterns = urlpatterns + [
+    path('', include(wagtail_urls)),
+]
+```
+
+### Serving media files in development
+
+If your project does not already serve uploaded files in development, add this to `urls.py`:
+
+```python
+from django.conf import settings
+from django.conf.urls.static import static
+
+urlpatterns = [
+    # ... the rest of your URLconf goes here ...
+] + static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)
+```
+
+<Warning>
+  `static()` only works when `DEBUG = True`. In production you must configure your web server (nginx, Apache, or a CDN) to serve files from `MEDIA_ROOT`. See the Django documentation on [deploying static files](https://docs.djangoproject.com/en/stable/howto/static-files/deployment/).
+</Warning>
+
+## Run migrations
+
+With the settings and URLs in place, create the database tables Wagtail requires:
+
+```bash
+python manage.py migrate
+```
+
+## User accounts
+
+Wagtail uses Django's default user model. Superuser accounts automatically receive access to the Wagtail admin interface. If you do not already have a superuser:
+
+```bash
+python manage.py createsuperuser
+```
+
+Wagtail supports custom user models, but your model must at minimum inherit from both `AbstractBaseUser` and `PermissionsMixin`.
+
+## Define your first page model
+
+Before you can create pages in the admin, you must define at least one page model. Create a Django app for your home page if you do not have one already:
+
+```bash
+python manage.py startapp home
+```
+
+Add it to `INSTALLED_APPS`, then define a page model in `home/models.py`:
+
+```python
+from django.db import models
+
+from wagtail.models import Page
+from wagtail.fields import RichTextField
+from wagtail.admin.panels import FieldPanel
+
+
+class HomePage(Page):
+    body = RichTextField(blank=True)
+
+    content_panels = Page.content_panels + [
+        FieldPanel("body"),
+    ]
+```
+
+Create and apply the migration:
+
+```bash
+python manage.py makemigrations
+python manage.py migrate
+```
+
+After migrating, go to the Wagtail admin (**Settings → Sites**) to set your new page as the site's root page and delete the default placeholder page.
+
+<Tip>
+  The initial "Welcome to your new Wagtail site!" page that appears after migration is a placeholder using the base `Page` model. It cannot be edited with custom fields. Create a new root page using your `HomePage` model and then delete the placeholder.
+</Tip>
+
+## Complete settings reference
+
+For a full list of available Wagtail settings, see the [Settings reference](/reference/settings).
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Page models" icon="file-lines" href="/concepts/pages">
+    Learn how to define page types, fields, panels, and templates.
+  </Card>
+  <Card title="StreamField" icon="layer-group" href="/concepts/streamfield">
+    Add structured, flexible content blocks to your page models.
+  </Card>
+  <Card title="Settings reference" icon="sliders" href="/reference/settings">
+    Full reference for all Wagtail configuration options.
+  </Card>
+  <Card title="Snippets" icon="puzzle-piece" href="/concepts/snippets">
+    Create reusable pieces of content that editors can manage outside the page tree.
+  </Card>
+</CardGroup>

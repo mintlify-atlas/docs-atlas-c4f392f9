@@ -1,0 +1,398 @@
+---
+title: "Page model"
+description: "Reference for the Wagtail Page model class — database fields, properties, methods, and related field types including RichTextField, Orderable, and ParentalKey."
+---
+
+The `Page` class lives in `wagtail.models` and is the base for all page types in a Wagtail site. It extends django-treebeard's `MP_Node` (materialized path tree) and `ClusterableModel`.
+
+```python
+from wagtail.models import Page
+```
+
+## Database fields
+
+<AccordionGroup>
+  <Accordion title="Core content fields">
+    <ParamField body="title" type="text" required>
+      Human-readable title of the page.
+    </ParamField>
+
+    <ParamField body="draft_title" type="text">
+      Human-readable title incorporating any unsaved draft edits. For published pages, `title` reflects the published version; `draft_title` reflects any in-progress draft.
+    </ParamField>
+
+    <ParamField body="slug" type="text">
+      URL segment for this page. Used to construct the page URL, e.g. `https://domain.com/blog/[my-slug]/`.
+    </ParamField>
+
+    <ParamField body="seo_title" type="text">
+      Alternate SEO-crafted title for use in the page's `<title>` HTML tag.
+    </ParamField>
+
+    <ParamField body="search_description" type="text">
+      SEO description of the content. Suitable for `<meta name="description">`.
+    </ParamField>
+  </Accordion>
+
+  <Accordion title="Publication state fields">
+    <ParamField body="live" type="boolean">
+      `True` if the page is published. Defaults to `True`, meaning pages created programmatically are published by default.
+    </ParamField>
+
+    <ParamField body="has_unpublished_changes" type="boolean">
+      `True` when the page is either in draft or published with pending draft changes.
+    </ParamField>
+
+    <ParamField body="first_published_at" type="date/time">
+      The date/time when the page was first published.
+    </ParamField>
+
+    <ParamField body="last_published_at" type="date/time">
+      The date/time when the page was last published.
+    </ParamField>
+  </Accordion>
+
+  <Accordion title="Navigation and menu fields">
+    <ParamField body="show_in_menus" type="boolean">
+      Whether the page should be included in site-wide menus. Defaults to `False`. Used by the `PageQuerySet.in_menu()` filter.
+
+      To change the global default for all pages:
+
+      ```python
+      # Set once where you first import Page
+      Page.show_in_menus_default = True
+      ```
+    </ParamField>
+  </Accordion>
+
+  <Accordion title="Locking fields">
+    <ParamField body="locked" type="boolean">
+      When `True`, no users can edit the page in the Wagtail admin. If `locked_by` is also set, only that user can edit.
+    </ParamField>
+
+    <ParamField body="locked_by" type="foreign key to user model">
+      The user who has locked the page. If `None` when `locked` is `True`, nobody can edit the page.
+    </ParamField>
+
+    <ParamField body="locked_at" type="date/time">
+      The date/time when the page was locked.
+    </ParamField>
+  </Accordion>
+
+  <Accordion title="Ownership and content type fields">
+    <ParamField body="owner" type="foreign key to user model">
+      The user that created the page.
+    </ParamField>
+
+    <ParamField body="content_type" type="foreign key to ContentType">
+      Foreign key to `django.contrib.contenttypes.models.ContentType` representing the specific model of this page.
+    </ParamField>
+
+    <ParamField body="alias_of" type="foreign key to Page">
+      If set, this page is an alias of the referenced page.
+    </ParamField>
+  </Accordion>
+
+  <Accordion title="Internationalisation fields">
+    <ParamField body="locale" type="foreign key to Locale">
+      Links to the `Locale` object representing the page language.
+    </ParamField>
+
+    <ParamField body="translation_key" type="uuid">
+      A UUID shared between translations of a page. Randomly generated when a page is created, copied when a translation is made. Unique per locale.
+    </ParamField>
+  </Accordion>
+</AccordionGroup>
+
+## Methods and properties
+
+### URL resolution
+
+<ResponseField name="get_url(request=None, current_site=None)" type="str">
+  Returns the URL of the page. Prefers a relative URL when the page belongs to the same site as the request.
+</ResponseField>
+
+<ResponseField name="get_full_url(request=None)" type="str">
+  Returns the full absolute URL (including scheme and domain) of the page.
+</ResponseField>
+
+<ResponseField name="full_url" type="str">
+  Property. The full absolute URL of the page, equivalent to `get_full_url()` with no arguments.
+</ResponseField>
+
+<ResponseField name="relative_url(current_site, request=None)" type="str">
+  Returns a URL relative to the current site, or a full URL if the page belongs to a different site.
+</ResponseField>
+
+<ResponseField name="get_url_parts(request=None)" type="tuple">
+  Returns a `(site_id, site_root_url, page_url_relative_to_site_root)` tuple.
+</ResponseField>
+
+<ResponseField name="get_site()" type="Site | None">
+  Returns the `Site` object this page belongs to.
+</ResponseField>
+
+### Routing
+
+<ResponseField name="route(request, path_components)" type="RouteResult">
+  Finds the page or descendant page that should handle this request. Override this method to implement custom routing.
+
+  ```python
+  def route(self, request, path_components):
+      if path_components:
+          # delegate to child pages
+          return super().route(request, path_components)
+      # serve this page
+      return RouteResult(self)
+  ```
+</ResponseField>
+
+<ResponseField name="serve(request, *args, **kwargs)" type="HttpResponse">
+  Handles the HTTP request and returns a response. Override to customise how a page is rendered.
+
+  ```python
+  def serve(self, request, *args, **kwargs):
+      return render(request, self.get_template(request), self.get_context(request))
+  ```
+</ResponseField>
+
+<ResponseField name="get_context(request, *args, **kwargs)" type="dict">
+  Returns the template context dictionary for the page. Override to add extra context variables.
+
+  ```python
+  def get_context(self, request, *args, **kwargs):
+      context = super().get_context(request, *args, **kwargs)
+      context['latest_posts'] = BlogPost.objects.live()[:5]
+      return context
+  ```
+</ResponseField>
+
+<ResponseField name="get_template(request, *args, **kwargs)" type="str">
+  Returns the template path used to render the page. Defaults to `<app_label>/<model_name>.html`.
+</ResponseField>
+
+### Tree navigation
+
+<ResponseField name="get_parent()" type="Page | None">
+  Returns the parent page, or `None` if this is the root.
+</ResponseField>
+
+<ResponseField name="get_children()" type="PageQuerySet">
+  Returns a queryset of direct child pages.
+
+  ```python
+  children = page.get_children().live()
+  ```
+</ResponseField>
+
+<ResponseField name="get_ancestors(inclusive=False)" type="PageQuerySet">
+  Returns a queryset of ancestor pages ordered from root down to (but not including by default) this page.
+</ResponseField>
+
+<ResponseField name="get_descendants(inclusive=False)" type="PageQuerySet">
+  Returns a queryset of all descendant pages.
+</ResponseField>
+
+<ResponseField name="get_siblings(inclusive=False)" type="PageQuerySet">
+  Returns a queryset of sibling pages — pages that share the same parent.
+
+  ```python
+  siblings = page.get_siblings(inclusive=True).live()
+  ```
+</ResponseField>
+
+### Specific page type
+
+<ResponseField name="specific" type="Page subclass">
+  Property. Returns the page as an instance of its most specific subclass. Performs a database query if needed.
+
+  ```python
+  specific_page = page.specific  # e.g. BlogPage instance
+  ```
+</ResponseField>
+
+<ResponseField name="specific_deferred" type="Page subclass">
+  Property. Like `specific`, but uses deferred loading — only fetches the specific type's fields when they are accessed.
+</ResponseField>
+
+<ResponseField name="specific_class" type="type">
+  Property. Returns the model class of the most specific subtype, without performing a query.
+</ResponseField>
+
+<ResponseField name="get_specific(deferred=False)" type="Page subclass">
+  Method equivalent of `specific` / `specific_deferred`. Pass `deferred=True` to defer field loading.
+</ResponseField>
+
+### Internationalisation
+
+<ResponseField name="get_translations(inclusive=False)" type="PageQuerySet">
+  Returns a queryset of translated versions of this page.
+</ResponseField>
+
+<ResponseField name="get_translation(locale)" type="Page">
+  Returns the translation of this page for the given locale. Raises `Page.DoesNotExist` if not found.
+</ResponseField>
+
+<ResponseField name="get_translation_or_none(locale)" type="Page | None">
+  Like `get_translation()` but returns `None` if no translation exists.
+</ResponseField>
+
+<ResponseField name="has_translation(locale)" type="bool">
+  Returns `True` if a translation of this page exists for the given locale.
+</ResponseField>
+
+<ResponseField name="localized" type="Page">
+  Property. Returns the translation of this page in the active language, falling back to self if none exists.
+</ResponseField>
+
+### Class-level attributes
+
+<ResponseField name="subpage_types" type="list[str]">
+  A list of page model strings that may be created as children of this page type.
+
+  ```python
+  class BlogIndex(Page):
+      subpage_types = ['mysite.BlogPage', 'mysite.BlogArchivePage']
+  ```
+</ResponseField>
+
+<ResponseField name="parent_page_types" type="list[str]">
+  A list of page model strings that are allowed as parent page types.
+
+  ```python
+  class BlogPage(Page):
+      parent_page_types = ['mysite.BlogIndexPage']
+  ```
+</ResponseField>
+
+<ResponseField name="is_creatable" type="bool">
+  Controls whether this page type can be created in the Wagtail admin. Defaults to `True`. Not inherited by subclasses.
+</ResponseField>
+
+<ResponseField name="max_count" type="int | None">
+  Maximum number of pages of this type that can exist site-wide. Useful for singleton pages.
+</ResponseField>
+
+<ResponseField name="max_count_per_parent" type="int | None">
+  Maximum number of pages of this type that can be created under any single parent.
+</ResponseField>
+
+<ResponseField name="context_object_name" type="str">
+  Custom name for the page instance in the template context. Defaults to `'page'`.
+</ResponseField>
+
+<ResponseField name="allowed_http_methods" type="list[str]">
+  HTTP methods allowed for this page. Defaults to `['GET', 'HEAD', 'OPTIONS']`.
+
+  ```python
+  from http import HTTPMethod
+
+  class MyPage(Page):
+      allowed_http_methods = [HTTPMethod.GET, HTTPMethod.OPTIONS]
+  ```
+</ResponseField>
+
+<ResponseField name="search_fields" type="list">
+  Fields indexed by the search engine. See the search documentation for `wagtail.search.index`.
+</ResponseField>
+
+### Cache
+
+<ResponseField name="cache_key" type="str">
+  Property. A cache key that changes when the page's content changes. Built from `get_cache_key_components()`.
+</ResponseField>
+
+<ResponseField name="get_cache_key_components()" type="list">
+  Returns a list of values that together uniquely identify this version of the page. Override to add custom components.
+</ResponseField>
+
+---
+
+## Related field types
+
+### `RichTextField`
+
+`RichTextField` is a model field for storing formatted (HTML) content. It renders a WYSIWYG editor in the Wagtail admin.
+
+```python
+from wagtail.fields import RichTextField
+
+class BlogPage(Page):
+    body = RichTextField()
+    intro = RichTextField(features=['bold', 'italic', 'link'])
+```
+
+<ParamField body="features" type="list[str]">
+  Restricts the set of rich text features (toolbar options) available in the editor. When omitted, all default features are enabled.
+
+  Common feature identifiers: `'bold'`, `'italic'`, `'link'`, `'ol'`, `'ul'`, `'h2'`, `'h3'`, `'blockquote'`, `'image'`, `'embed'`.
+</ParamField>
+
+<ParamField body="editor" type="str">
+  The rich text editor backend to use. Defaults to the value of `WAGTAILADMIN_RICH_TEXT_EDITORS['default']` in settings.
+</ParamField>
+
+<Note>
+  Use `{{ page.body|richtext }}` in templates to render the stored HTML correctly. The `richtext` filter expands internal Wagtail links and embeds.
+</Note>
+
+---
+
+### `Orderable`
+
+`Orderable` is an abstract model mixin from `modelcluster` that adds a `sort_order` integer field and a custom manager for ordered inline child objects.
+
+```python
+from wagtail.models import Orderable
+from modelcluster.fields import ParentalKey
+
+class BlogPageRelatedLink(Orderable):
+    page = ParentalKey('blog.BlogPage', on_delete=models.CASCADE, related_name='related_links')
+    name = models.CharField(max_length=255)
+    url = models.URLField()
+
+    panels = [
+        FieldPanel('name'),
+        FieldPanel('url'),
+    ]
+```
+
+<ResponseField name="sort_order" type="int | None">
+  Integer field used to store the ordering position of the item relative to its siblings. `None` is treated as the last position.
+</ResponseField>
+
+---
+
+### `ParentalKey`
+
+`ParentalKey` is a `ForeignKey` subclass from `django-modelcluster` that defines a parent–child relationship. Child objects defined with `ParentalKey` are treated as part of the parent's cluster — they are saved, validated, and serialised together with the parent.
+
+```python
+from modelcluster.fields import ParentalKey
+from django.db import models
+
+class BlogPageGalleryImage(Orderable):
+    page = ParentalKey(
+        'blog.BlogPage',
+        on_delete=models.CASCADE,
+        related_name='gallery_images',
+    )
+    image = models.ForeignKey(
+        'wagtailimages.Image',
+        on_delete=models.CASCADE,
+        related_name='+',
+    )
+```
+
+<Warning>
+  `ParentalKey` must be used instead of `ForeignKey` for inline child models managed via `InlinePanel`. Using a plain `ForeignKey` will cause those children to not be saved or validated with the parent form.
+</Warning>
+
+The parent model must extend `ClusterableModel` (which `Page` already does). Register the inline panels on the parent:
+
+```python
+class BlogPage(Page):
+    content_panels = Page.content_panels + [
+        InlinePanel('gallery_images', label="Gallery images"),
+    ]
+```

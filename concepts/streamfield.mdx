@@ -1,0 +1,439 @@
+---
+title: StreamField
+description: What StreamField is, how to define it, the available block types, and how to render stream content in templates.
+---
+
+`StreamField` is a Wagtail field type for pages that do not follow a fixed layout — such as blog posts or news articles — where the author assembles content from an ordered sequence of typed blocks. Each block can be repeated and placed in any order.
+
+StreamField data is stored as JSON in the database, preserving the full informational content rather than only an HTML snapshot.
+
+<Note>
+  StreamField is not a drop-in replacement for `RichTextField`. If you need to migrate an existing rich text field to StreamField, see the Wagtail docs on StreamField migrations.
+</Note>
+
+---
+
+## Defining a StreamField
+
+`StreamField` is defined on a page model like any other Django field. Block types are passed as a list of `(name, block_type)` tuples:
+
+```python
+from django.db import models
+
+from wagtail.models import Page
+from wagtail.fields import StreamField
+from wagtail import blocks
+from wagtail.admin.panels import FieldPanel
+from wagtail.images.blocks import ImageBlock
+
+class BlogPage(Page):
+    author = models.CharField(max_length=255)
+    date = models.DateField("Post date")
+    body = StreamField([
+        ('heading', blocks.CharBlock(form_classname="title")),
+        ('paragraph', blocks.RichTextBlock()),
+        ('image', ImageBlock()),
+    ])
+
+    content_panels = Page.content_panels + [
+        FieldPanel('author'),
+        FieldPanel('date'),
+        FieldPanel('body'),
+    ]
+```
+
+Block names must follow Python variable naming conventions: lower-case, underscores, no spaces.
+
+<Warning>
+  Blocks are only valid within a `StreamField`. Using a block class directly as a model field will not work.
+</Warning>
+
+---
+
+## Available block types
+
+<CardGroup cols={2}>
+  <Card title="CharBlock" icon="font">
+    Single-line text. Renders as plain text by default.
+  </Card>
+  <Card title="TextBlock" icon="align-left">
+    Multi-line plain text.
+  </Card>
+  <Card title="RichTextBlock" icon="bold">
+    WYSIWYG rich text editor.
+  </Card>
+  <Card title="ImageBlock" icon="image">
+    Image chooser with automatic renditions (from `wagtail.images.blocks`).
+  </Card>
+  <Card title="StructBlock" icon="table-cells">
+    Groups child blocks into a single composite block.
+  </Card>
+  <Card title="ListBlock" icon="list">
+    Repeating list of a single block type.
+  </Card>
+  <Card title="StreamBlock" icon="layer-group">
+    Nested stream of mixed block types.
+  </Card>
+  <Card title="EmbedBlock" icon="play">
+    Embeds external content (YouTube, Vimeo, etc.).
+  </Card>
+</CardGroup>
+
+Additional field-backed block types include `IntegerBlock`, `FloatBlock`, `DecimalBlock`, `RegexBlock`, `URLBlock`, `BooleanBlock`, `DateBlock`, `TimeBlock`, `DateTimeBlock`, `EmailBlock`, `PageChooserBlock`, `DocumentChooserBlock`, `SnippetChooserBlock`, `ChoiceBlock`, `MultipleChoiceBlock`, and `StaticBlock`.
+
+---
+
+## Combining blocks
+
+### StructBlock
+
+`StructBlock` groups child blocks into a single compound value. Child blocks are defined as `(name, block_type)` tuples or as class attributes on a subclass:
+
+<CodeGroup>
+
+```python Inline definition
+body = StreamField([
+    ('person', blocks.StructBlock([
+        ('first_name', blocks.CharBlock()),
+        ('surname', blocks.CharBlock()),
+        ('photo', ImageBlock(required=False)),
+        ('biography', blocks.RichTextBlock()),
+    ])),
+    ('heading', blocks.CharBlock(form_classname="title")),
+    ('paragraph', blocks.RichTextBlock()),
+])
+```
+
+```python Subclass definition
+class PersonBlock(blocks.StructBlock):
+    first_name = blocks.CharBlock()
+    surname = blocks.CharBlock()
+    photo = ImageBlock(required=False)
+    biography = blocks.RichTextBlock()
+
+    class Meta:
+        icon = 'user'
+        template = 'myapp/blocks/person.html'
+
+body = StreamField([
+    ('person', PersonBlock()),
+    ('heading', blocks.CharBlock(form_classname="title")),
+    ('paragraph', blocks.RichTextBlock()),
+])
+```
+
+</CodeGroup>
+
+When reading back a StructBlock value, it behaves like a dict keyed by block names:
+
+```html+django
+{% for block in page.body %}
+    {% if block.block_type == 'person' %}
+        <div class="person">
+            {% image block.value.photo width-400 %}
+            <h2>{{ block.value.first_name }} {{ block.value.surname }}</h2>
+            {{ block.value.biography }}
+        </div>
+    {% endif %}
+{% endfor %}
+```
+
+### ListBlock
+
+`ListBlock` creates a repeating list of one block type:
+
+```python
+body = StreamField([
+    ('gallery', blocks.ListBlock(ImageBlock())),
+])
+```
+
+The value is a plain Python list:
+
+```html+django
+{% if block.block_type == 'gallery' %}
+    <ul class="gallery">
+        {% for img in block.value %}
+            <li>{% image img width-400 %}</li>
+        {% endfor %}
+    </ul>
+{% endif %}
+```
+
+### StreamBlock
+
+`StreamBlock` creates a nested stream of mixed block types, using the same mechanism as `StreamField` itself:
+
+```python
+body = StreamField([
+    ('carousel', blocks.StreamBlock([
+        ('image', ImageBlock()),
+        ('video', blocks.EmbedBlock()),
+    ])),
+])
+```
+
+`StreamBlock` can also be subclassed, enabling a reusable common content block:
+
+```python
+class CommonContentBlock(blocks.StreamBlock):
+    heading = blocks.CharBlock(form_classname="title")
+    paragraph = blocks.RichTextBlock()
+    image = ImageBlock()
+
+class BlogPage(Page):
+    body = StreamField(CommonContentBlock())
+```
+
+---
+
+## Block icons and grouping
+
+### Icons
+
+Set a custom icon to identify a block in the picker menu:
+
+```python
+class PersonBlock(blocks.StructBlock):
+    first_name = blocks.CharBlock()
+    surname = blocks.CharBlock()
+
+    class Meta:
+        icon = 'user'
+```
+
+### Grouping blocks
+
+Organize related blocks under a heading in the picker:
+
+```python
+from django.utils.translation import gettext_lazy as _
+
+class BlogPage(Page):
+    body = StreamField([
+        ('heading', blocks.CharBlock(icon='title')),
+        ('paragraph', blocks.RichTextBlock()),
+        ('cta_button', blocks.StructBlock([
+            ('button_text', blocks.CharBlock()),
+            ('button_link', blocks.URLBlock()),
+        ], icon='link', group=_('Call to action'))),
+        ('signup_form', blocks.StructBlock([], icon='form', group=_('Call to action'))),
+    ])
+```
+
+---
+
+## Limiting block counts
+
+Use `min_num` and `max_num` on `StreamField` or in a `StreamBlock` `Meta` class:
+
+```python
+body = StreamField([
+    ('heading', blocks.CharBlock(form_classname="title")),
+    ('paragraph', blocks.RichTextBlock()),
+    ('image', ImageBlock()),
+], min_num=2, max_num=5)
+```
+
+Use `block_counts` to set limits on individual block types:
+
+```python
+body = StreamField([
+    ('heading', blocks.CharBlock(form_classname="title")),
+    ('paragraph', blocks.RichTextBlock()),
+    ('image', ImageBlock()),
+], block_counts={
+    'heading': {'min_num': 1, 'max_num': 3},
+})
+```
+
+---
+
+## Template rendering
+
+### Rendering the whole stream
+
+Use the `{% include_block %}` tag to render the complete stream:
+
+```html+django
+{% load wagtailcore_tags %}
+
+{% include_block page.body %}
+```
+
+By default each block is wrapped in `<div class="block-<block_name>">`.
+
+### Iterating and checking block types
+
+For custom markup, iterate over the stream and branch on `block_type`:
+
+```html+django
+{% load wagtailcore_tags %}
+
+<article>
+    {% for block in page.body %}
+        {% if block.block_type == 'heading' %}
+            <h1>{{ block.value }}</h1>
+        {% else %}
+            <section class="block-{{ block.block_type }}">
+                {% include_block block %}
+            </section>
+        {% endif %}
+    {% endfor %}
+</article>
+```
+
+<Warning>
+  Prefer `{% include_block block %}` over `{{ block }}`. The shorthand `{{ block }}` does not pass the request context, so template tags like `{% if request.user.is_authenticated %}` will not work inside block templates rendered this way.
+</Warning>
+
+### Per-block templates
+
+Set a `template` on a block to render it with custom HTML. Inside the template, the block value is available as `value`:
+
+```python
+class PersonBlock(blocks.StructBlock):
+    first_name = blocks.CharBlock()
+    surname = blocks.CharBlock()
+    photo = ImageBlock(required=False)
+    biography = blocks.RichTextBlock()
+
+    class Meta:
+        template = 'myapp/blocks/person.html'
+        icon = 'user'
+```
+
+```html+django
+{# myapp/blocks/person.html #}
+{% load wagtailimages_tags %}
+
+<div class="person">
+    {% image value.photo width-400 %}
+    <h2>{{ value.first_name }} {{ value.surname }}</h2>
+    {{ value.biography }}
+</div>
+```
+
+### Passing extra variables
+
+Pass additional variables to a block template using `with`:
+
+```html+django
+{% include_block block with classname="important" %}
+```
+
+```html+django
+{# Inside the block template: #}
+<div class="{{ classname }}">...</div>
+```
+
+### get_context on blocks
+
+Block subclasses can inject their own template variables by overriding `get_context`:
+
+```python
+import datetime
+
+class EventBlock(blocks.StructBlock):
+    title = blocks.CharBlock()
+    date = blocks.DateBlock()
+
+    def get_context(self, value, parent_context=None):
+        context = super().get_context(value, parent_context=parent_context)
+        context['is_happening_today'] = (value['date'] == datetime.date.today())
+        return context
+
+    class Meta:
+        template = 'myapp/blocks/event.html'
+```
+
+---
+
+## Block previews
+
+Configure a preview value and template to show a live preview in the block picker:
+
+```python
+class QuoteBlock(blocks.StructBlock):
+    text = blocks.TextBlock()
+    source = blocks.CharBlock()
+
+    class Meta:
+        preview_value = {"text": "This is the coolest CMS ever.", "source": "Willie Wagtail"}
+        preview_template = "myapp/previews/blocks/quote.html"
+        description = "A quote with attribution to the source, rendered as a blockquote."
+```
+
+To disable previews for a specific block:
+
+```python
+class ConfigBlock(blocks.StructBlock):
+    ...
+    is_previewable = False
+```
+
+---
+
+## Modifying StreamField data programmatically
+
+A `StreamField` value behaves as a mutable list. Write new items as `(block_type, value)` tuples:
+
+```python
+# Replace the first block
+my_page.body[0] = ('heading', "My story")
+
+# Delete the last block
+del my_page.body[-1]
+
+# Append a paragraph block
+my_page.body.append(('paragraph', "<p>And they all lived happily ever after.</p>"))
+
+my_page.save()
+```
+
+---
+
+## Retrieving blocks by name
+
+```python
+# Returns a list of all 'heading' blocks
+my_page.body.blocks_by_name('heading')
+
+# Returns the first 'image' block, or None
+my_page.body.first_block_by_name('image')
+```
+
+In templates (where calling with arguments isn't possible):
+
+```html+django
+<h2>Table of contents</h2>
+<ol>
+    {% for heading_block in page.body.blocks_by_name.heading %}
+        <li>{{ heading_block.value }}</li>
+    {% endfor %}
+</ol>
+```
+
+---
+
+## Search
+
+Add a StreamField to `search_fields` to make its text content searchable:
+
+```python
+from wagtail.search import index
+
+search_fields = Page.search_fields + [
+    index.SearchField('body'),
+]
+```
+
+To exclude specific block types from the search index:
+
+```python
+body = StreamField([
+    ('normal_text', blocks.RichTextBlock()),
+    ('pull_quote', blocks.RichTextBlock(search_index=False)),
+    ('footnotes', blocks.ListBlock(blocks.CharBlock(), search_index=False)),
+])
+```

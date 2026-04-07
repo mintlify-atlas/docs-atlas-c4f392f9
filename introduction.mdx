@@ -1,0 +1,114 @@
+---
+title: "Introduction to Wagtail"
+description: "An overview of what Wagtail is, who uses it, its key features, project structure, and the design philosophy behind it."
+---
+
+Wagtail is an open source content management system built on Django. It focuses on user experience and offers precise control for designers and developers. Unlike generic drag-and-drop website builders, Wagtail is a developer-first CMS — you write Python code to define your content models, and Wagtail provides the editorial interface on top.
+
+## What Wagtail is
+
+Wagtail sits on top of Django, extending it with a structured content layer, a fast editorial admin, and a suite of building blocks for pages, images, documents, search, and more. You define page types as Django model subclasses. Wagtail turns those definitions into a polished editing experience without requiring any additional UI configuration.
+
+A Wagtail project is a standard Django project. All of Django's tooling — ORM, migrations, template engine, forms framework, testing utilities — is available to you without restriction.
+
+## Who uses it
+
+Wagtail is used in production by organizations including NASA, Google, Oxfam, the NHS, Mozilla, MIT, the Red Cross, Salesforce, NBC, BMW, and the US and UK governments.
+
+## Key features
+
+<CardGroup cols={2}>
+  <Card title="StreamField" icon="layer-group">
+    A flexible block-based content field that lets editors mix text, images, embeds, and custom blocks in any order — without compromising structured data.
+  </Card>
+  <Card title="Page tree" icon="sitemap">
+    All content lives in a hierarchical tree. Pages can be of different types, each with its own fields, templates, and routing logic.
+  </Card>
+  <Card title="Images and documents" icon="image">
+    Built-in management for uploaded images (with focal-point cropping) and documents, with configurable storage backends.
+  </Card>
+  <Card title="Search" icon="magnifying-glass">
+    Integrated full-text search using either the database backend (no extra dependencies) or Elasticsearch for production-grade performance.
+  </Card>
+  <Card title="Snippets" icon="puzzle-piece">
+    Reusable pieces of non-page content (e.g., navigation items, call-to-action blocks) managed through the admin and referenced from pages.
+  </Card>
+  <Card title="Content API" icon="plug">
+    A built-in REST API exposes pages and images for headless or decoupled frontend setups using React, Next.js, or any HTTP client.
+  </Card>
+  <Card title="Multi-site and multi-language" icon="globe">
+    Host multiple sites from a single Wagtail instance, each with its own root page, domain, and optional language settings.
+  </Card>
+  <Card title="Scalability" icon="server">
+    Runs on a Raspberry Pi for personal projects or across a multi-datacenter cloud deployment. Cache-friendly by design.
+  </Card>
+</CardGroup>
+
+## Compatibility
+
+Wagtail supports:
+
+- **Django** 5.2.x and 6.0.x
+- **Python** 3.10, 3.11, 3.12, 3.13, and 3.14
+- **Databases**: PostgreSQL, MySQL, MariaDB, and SQLite (with JSON1)
+
+## Project structure
+
+When you scaffold a project with `wagtail start mysite`, the generated directory layout looks like this:
+
+```
+mysite/
+├── manage.py                   # Django management entry point
+├── requirements.txt            # Pinned dependencies (Django + wagtail)
+├── Dockerfile                  # Optional container setup
+├── home/                       # Default app with the initial HomePage model
+│   ├── models.py
+│   ├── migrations/
+│   └── templates/
+├── search/                     # App providing basic site-wide search view
+│   ├── views.py
+│   └── templates/
+└── mysite/                     # Django project package
+    ├── settings/
+    │   ├── base.py             # Shared settings
+    │   ├── dev.py              # Development overrides
+    │   └── production.py      # Production overrides
+    ├── urls.py                 # URL routing (Wagtail + Django admin)
+    └── wsgi.py
+```
+
+The `home` app contains a minimal `HomePage` model and acts as your starting point. The `search` app wires up a basic search results view. Both are ordinary Django apps — you modify them however your project requires.
+
+## The Zen of Wagtail
+
+Wagtail is built on a set of guiding design principles. Understanding these will help you build sites that are maintainable and a joy to work with.
+
+<AccordionGroup>
+  <Accordion title="Wagtail is not an instant website in a box">
+    You cannot make a beautiful website by plugging off-the-shelf modules together. Wagtail expects you to write code. This is intentional: code gives you precision, testability, and the full power of Django's ecosystem.
+  </Accordion>
+  <Accordion title="Always wear the right hat">
+    There are multiple roles in building a website: content author, site administrator, developer, and designer. Wagtail draws clear lines between them. Content authors and site administrators work in the Wagtail admin interface. Developers and designers write Python, HTML, and CSS. A common mistake is to push too much power into the hands of the content editor — the real power of a CMS comes from setting clear boundaries between roles, not from blurring them.
+  </Accordion>
+  <Accordion title="Get information out of an editor's head and into a database">
+    Your job as a site builder is to extract content in its raw, structured form — not in one particular author's idea of how it should look. Structured content (a dedicated `date` field, a `location` field) can be presented in a calendar, filtered, and migrated. Unstructured HTML cannot. Keep design concerns out of page content.
+  </Accordion>
+  <Accordion title="The best user interface for a programmer is usually a programming language">
+    Wagtail does not provide a point-and-click schema builder. Data models are defined in Python code, where developers have version control, testing, and deployment tools available. Some features are destined to be maintained by a programmer rather than a content editor — consider carefully whether making them configurable through the Wagtail admin adds value or just complexity.
+  </Accordion>
+</AccordionGroup>
+
+<Tip>
+  If you are new to Wagtail, read through the Zen principles before starting your first project. They will save you from common architectural mistakes.
+</Tip>
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Quickstart" icon="rocket" href="/quickstart">
+    Install Wagtail, scaffold a project, and run your first Wagtail site in minutes.
+  </Card>
+  <Card title="Integrating into Django" icon="puzzle-piece" href="/integrating-into-django">
+    Add Wagtail to an existing Django project without starting from scratch.
+  </Card>
+</CardGroup>

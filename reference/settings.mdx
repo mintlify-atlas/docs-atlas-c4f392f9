@@ -1,0 +1,890 @@
+---
+title: "Settings reference"
+description: "Complete reference for all WAGTAIL_* and WAGTAILADMIN_* Django settings. Configure site behavior, admin appearance, images, documents, search, workflows, and more."
+---
+
+All settings are defined in your Django project's `settings.py`. Wagtail uses them in addition to [Django's core settings](https://docs.djangoproject.com/en/stable/ref/settings/).
+
+---
+
+## Site
+
+### `WAGTAIL_SITE_NAME`
+
+The human-readable name of your Wagtail installation. Displayed on the admin login page.
+
+```python
+WAGTAIL_SITE_NAME = 'Stark Industries Skunkworks'
+```
+
+---
+
+### `WAGTAILADMIN_BASE_URL`
+
+The base URL of your Wagtail admin site, used for generating absolute URLs in notification emails and the user bar. Do not include the admin path (`/admin`) or a trailing slash.
+
+```python
+WAGTAILADMIN_BASE_URL = 'https://example.com'
+```
+
+<Warning>
+If this setting is not configured, Wagtail raises a system check warning.
+</Warning>
+
+---
+
+## URL handling
+
+### `WAGTAIL_APPEND_SLASH`
+
+Controls how Wagtail handles requests that don't end in a trailing slash. Mirrors Django's `APPEND_SLASH` behavior.
+
+- **`True`** (default) — requests without a trailing slash are redirected to the equivalent URL with one.
+- **`False`** — pages are served both with and without trailing slashes; generated links will not include trailing slashes.
+
+```python
+WAGTAIL_APPEND_SLASH = False
+```
+
+<Note>
+Serving pages both with and without slashes may affect search engine indexing.
+</Note>
+
+---
+
+## Search
+
+### `WAGTAILSEARCH_BACKENDS`
+
+Define one or more search backends. The `'default'` key is used unless overridden.
+
+```python
+WAGTAILSEARCH_BACKENDS = {
+    'default': {
+        'BACKEND': 'wagtail.search.backends.elasticsearch8',
+        'INDEX': 'myapp',
+    }
+}
+```
+
+The built-in backends are:
+- `wagtail.search.backends.database` — database-powered search (default when no backend is specified)
+- `wagtail.search.backends.elasticsearch7`
+- `wagtail.search.backends.elasticsearch8`
+
+---
+
+### `WAGTAILSEARCH_HITS_MAX_AGE`
+
+Number of days to keep search query logs (default: `7`). These logs are used to populate promoted search results. Older logs are removed by the `searchpromotions_garbage_collect` management command.
+
+```python
+WAGTAILSEARCH_HITS_MAX_AGE = 14
+```
+
+---
+
+## Internationalization
+
+### `WAGTAIL_I18N_ENABLED`
+
+Enable Wagtail's content internationalization features (default: `False`).
+
+```python
+WAGTAIL_I18N_ENABLED = True
+```
+
+When `True`, Wagtail maintains separate page trees for each configured locale.
+
+---
+
+### `WAGTAIL_CONTENT_LANGUAGES`
+
+A list of `(language_code, display_name)` tuples defining which languages content can be authored in. Must be a subset of Django's `LANGUAGES` setting.
+
+```python
+from django.utils.translation import gettext_lazy as _
+
+WAGTAIL_CONTENT_LANGUAGES = [
+    ('en', _("English")),
+    ('fr', _("French")),
+]
+```
+
+You can share the value with `LANGUAGES`:
+
+```python
+LANGUAGES = WAGTAIL_CONTENT_LANGUAGES = [
+    ('en', _("English")),
+    ('fr', _("French")),
+]
+```
+
+---
+
+## Dashboard
+
+### `WAGTAILADMIN_RECENT_EDITS_LIMIT`
+
+Number of items shown in the "Your most recent edits" section on the dashboard (default: `5`).
+
+```python
+WAGTAILADMIN_RECENT_EDITS_LIMIT = 10
+```
+
+---
+
+## General editing
+
+### `WAGTAILADMIN_RICH_TEXT_EDITORS`
+
+Customize rich text field behavior. The `'default'` key applies to all `RichTextField` and `RichTextBlock` instances unless they specify an `editor` argument.
+
+```python
+WAGTAILADMIN_RICH_TEXT_EDITORS = {
+    'default': {
+        'WIDGET': 'wagtail.admin.rich_text.DraftailRichTextArea',
+        'OPTIONS': {
+            'features': ['h2', 'bold', 'italic', 'link', 'document-link']
+        }
+    },
+    'secondary': {
+        'WIDGET': 'some.external.RichTextEditor',
+    }
+}
+```
+
+Recognized keys per block:
+- `WIDGET` — the rich text widget class to use
+- `OPTIONS` — widget-specific configuration; `DraftailRichTextArea` accepts a `features` list
+
+---
+
+### `WAGTAILADMIN_EXTERNAL_LINK_CONVERSION`
+
+Controls behavior when an internal page URL is entered in the external link chooser (default: `'all'`).
+
+| Value | Behavior |
+|---|---|
+| `'all'` | Automatically convert exact URL matches; confirm inexact matches |
+| `'exact'` | Convert exact matches; leave inexact matches as external |
+| `'confirm'` | Always confirm conversion with the user |
+| `''` | Never convert external URLs to internal links |
+
+```python
+WAGTAILADMIN_EXTERNAL_LINK_CONVERSION = 'exact'
+```
+
+---
+
+### `WAGTAILADMIN_COMMENTS_ENABLED`
+
+Enable or disable field-level commenting on pages (default: `True`).
+
+```python
+WAGTAILADMIN_COMMENTS_ENABLED = False
+```
+
+---
+
+### `WAGTAIL_ALLOW_UNICODE_SLUGS`
+
+Allow non-ASCII (Unicode) characters in page slugs (default: `True`). Set to `False` to restrict slugs to ASCII characters only.
+
+```python
+WAGTAIL_ALLOW_UNICODE_SLUGS = False
+```
+
+---
+
+### `WAGTAIL_AUTOSAVE_INTERVAL`
+
+Milliseconds to wait after the last edit before triggering an autosave in the page or snippet editor (default: `500`). Set to `0` to disable autosave.
+
+```python
+WAGTAIL_AUTOSAVE_INTERVAL = 1000
+```
+
+---
+
+### `WAGTAIL_AUTO_UPDATE_PREVIEW_INTERVAL`
+
+Milliseconds between checks for editor changes that trigger a preview panel refresh (default: `500`). Set to `0` to disable automatic preview updates and show a manual refresh button instead.
+
+```python
+WAGTAIL_AUTO_UPDATE_PREVIEW_INTERVAL = 1000
+```
+
+---
+
+### `WAGTAIL_EDITING_SESSION_PING_INTERVAL`
+
+Milliseconds between server pings during an editing session (default: `10000`). Used to indicate the session is active and to show which other users are editing the same content. Set to `0` to disable pings.
+
+```python
+WAGTAIL_EDITING_SESSION_PING_INTERVAL = 10000
+```
+
+---
+
+### `WAGTAILADMIN_GLOBAL_EDIT_LOCK`
+
+When `True`, prevents users from editing content they have locked (default: `False`).
+
+```python
+WAGTAILADMIN_GLOBAL_EDIT_LOCK = True
+```
+
+---
+
+### `WAGTAILADMIN_UNSAFE_PAGE_DELETION_LIMIT`
+
+When deleting a page with this many or more child pages, an additional confirmation step requires the user to type the site name (defined by `WAGTAIL_SITE_NAME`) to proceed (default: `10`).
+
+```python
+WAGTAILADMIN_UNSAFE_PAGE_DELETION_LIMIT = 20
+```
+
+---
+
+## Date and time formats
+
+### `WAGTAIL_DATE_FORMAT` / `WAGTAIL_DATETIME_FORMAT` / `WAGTAIL_TIME_FORMAT`
+
+Override the date, datetime, and time formats used in admin input fields. Formats use [Python's strftime syntax](https://docs.python.org/3/library/datetime.html#strftime-and-strptime-format-codes) and must appear in Django's `DATE_INPUT_FORMATS`, `DATETIME_INPUT_FORMATS`, or `TIME_INPUT_FORMATS` respectively.
+
+```python
+WAGTAIL_DATE_FORMAT = '%d.%m.%Y.'
+WAGTAIL_DATETIME_FORMAT = '%d.%m.%Y. %H:%M'
+WAGTAIL_TIME_FORMAT = '%H:%M'
+```
+
+---
+
+## Images
+
+### `WAGTAILIMAGES_IMAGE_MODEL`
+
+Substitute a custom image model that extends `AbstractImage`.
+
+```python
+WAGTAILIMAGES_IMAGE_MODEL = 'myapp.MyImage'
+```
+
+---
+
+### `WAGTAILIMAGES_IMAGE_FORM_BASE`
+
+Substitute a custom base form for the image admin, extending `BaseImageForm`.
+
+```python
+WAGTAILIMAGES_IMAGE_FORM_BASE = 'myapp.forms.MyImageBaseForm'
+```
+
+---
+
+### `WAGTAILIMAGES_MAX_UPLOAD_SIZE`
+
+Maximum image upload size in bytes (default: `10 * 1024 * 1024` = 10 MB).
+
+```python
+WAGTAILIMAGES_MAX_UPLOAD_SIZE = 20 * 1024 * 1024  # 20 MB
+```
+
+---
+
+### `WAGTAILIMAGES_MAX_IMAGE_PIXELS`
+
+Maximum number of pixels an image can have (default: `128_000_000` = 128 megapixels). Animated images count all frames (width × height × frame count).
+
+```python
+WAGTAILIMAGES_MAX_IMAGE_PIXELS = 128_000_000
+```
+
+---
+
+### `WAGTAILIMAGES_FEATURE_DETECTION_ENABLED`
+
+Enable OpenCV-based feature detection for smart image cropping (default: `False`). Requires OpenCV to be installed.
+
+```python
+WAGTAILIMAGES_FEATURE_DETECTION_ENABLED = True
+```
+
+---
+
+### `WAGTAILIMAGES_INDEX_PAGE_SIZE`
+
+Number of images per page in the main Images listing (default: `30`).
+
+```python
+WAGTAILIMAGES_INDEX_PAGE_SIZE = 30
+```
+
+---
+
+### `WAGTAILIMAGES_USAGE_PAGE_SIZE`
+
+Number of items per page when viewing an image's usage (default: `20`).
+
+```python
+WAGTAILIMAGES_USAGE_PAGE_SIZE = 20
+```
+
+---
+
+### `WAGTAILIMAGES_CHOOSER_PAGE_SIZE`
+
+Number of images shown per page in the image chooser modal (default: `12`).
+
+```python
+WAGTAILIMAGES_CHOOSER_PAGE_SIZE = 12
+```
+
+---
+
+### `WAGTAILIMAGES_RENDITION_STORAGE`
+
+Storage backend to use for image renditions. Accepts a Django `STORAGES` alias (recommended), a dotted path to a `Storage` subclass, or an instance.
+
+```python
+WAGTAILIMAGES_RENDITION_STORAGE = 'my_custom_storage'
+```
+
+Defaults to `None` (uses the project's default storage).
+
+---
+
+### `WAGTAILIMAGES_EXTENSIONS`
+
+List of allowed image file extensions. Defaults to `['avif', 'gif', 'jpg', 'jpeg', 'png', 'webp']`.
+
+```python
+WAGTAILIMAGES_EXTENSIONS = ['avif', 'gif', 'jpg', 'jpeg', 'png', 'webp', 'svg']
+```
+
+---
+
+### `WAGTAILIMAGES_JPEG_QUALITY`
+
+JPEG encoding quality for renditions (default: `76`). Valid range: 1–95.
+
+```python
+WAGTAILIMAGES_JPEG_QUALITY = 75
+```
+
+---
+
+### `WAGTAILIMAGES_WEBP_QUALITY`
+
+WebP encoding quality for renditions (default: `80`). Valid range: 1–100.
+
+```python
+WAGTAILIMAGES_WEBP_QUALITY = 70
+```
+
+---
+
+### `WAGTAILIMAGES_AVIF_QUALITY`
+
+AVIF encoding quality for renditions (default: `61`). Valid range: 0–100.
+
+```python
+WAGTAILIMAGES_AVIF_QUALITY = 65
+```
+
+---
+
+### `WAGTAILIMAGES_HEIC_QUALITY`
+
+HEIC encoding quality for renditions (default: `80`). Valid range: 0–100.
+
+```python
+WAGTAILIMAGES_HEIC_QUALITY = 60
+```
+
+---
+
+### `WAGTAILIMAGES_FORMAT_CONVERSIONS`
+
+A dict mapping source formats to output formats for rendition conversion. See the custom output formats documentation for full usage.
+
+```python
+WAGTAILIMAGES_FORMAT_CONVERSIONS = {
+    'bmp': 'jpeg',
+    'webp': 'png',
+}
+```
+
+---
+
+## Documents
+
+### `WAGTAILDOCS_DOCUMENT_MODEL`
+
+Substitute a custom document model that extends `AbstractDocument`.
+
+```python
+WAGTAILDOCS_DOCUMENT_MODEL = 'myapp.MyDocument'
+```
+
+---
+
+### `WAGTAILDOCS_DOCUMENT_FORM_BASE`
+
+Substitute a custom base form for the document admin, extending `BaseDocumentForm`.
+
+```python
+WAGTAILDOCS_DOCUMENT_FORM_BASE = 'myapp.forms.MyDocumentBaseForm'
+```
+
+---
+
+### `WAGTAILDOCS_SERVE_METHOD`
+
+How document downloads are linked and served. Options:
+
+| Value | Behavior |
+|---|---|
+| `'direct'` | Links point directly to the storage URL, bypassing the Django permission-check view |
+| `'redirect'` | Links point to a Django view that checks permission then redirects to the storage URL |
+| `'serve_view'` | Links point to a Django view that checks permission and serves the file directly |
+| `None` (default) | `'redirect'` for remote storage backends; `'serve_view'` for local storage |
+
+```python
+WAGTAILDOCS_SERVE_METHOD = 'redirect'
+```
+
+<Warning>
+Using `'direct'` bypasses permission checks entirely. Ensure untrusted users cannot upload documents before enabling this setting.
+</Warning>
+
+---
+
+### `WAGTAILDOCS_CONTENT_TYPES`
+
+A dict mapping file extensions to MIME types for the `serve_view` method. Unknown types fall back to `mimetypes.guess_type` or `application/octet-stream`.
+
+```python
+WAGTAILDOCS_CONTENT_TYPES = {
+    'pdf': 'application/pdf',
+    'txt': 'text/plain',
+}
+```
+
+---
+
+### `WAGTAILDOCS_INLINE_CONTENT_TYPES`
+
+A list of MIME types to display inline in the browser (using `Content-Disposition: inline`) rather than as a download when using `serve_view`. Defaults to `['application/pdf']`.
+
+```python
+WAGTAILDOCS_INLINE_CONTENT_TYPES = ['application/pdf', 'text/plain']
+```
+
+---
+
+### `WAGTAILDOCS_BLOCK_EMBEDDED_CONTENT`
+
+Serve a restrictive Content-Security-Policy for documents to prevent execution of embedded content such as JavaScript in HTML files (default: `True`).
+
+```python
+WAGTAILDOCS_BLOCK_EMBEDDED_CONTENT = True
+```
+
+<Warning>
+Disabling this is strongly discouraged unless absolutely necessary.
+</Warning>
+
+---
+
+### `WAGTAILDOCS_EXTENSIONS`
+
+List of allowed document file extensions. Defaults to allowing all extensions.
+
+```python
+WAGTAILDOCS_EXTENSIONS = ['pdf', 'docx', 'xlsx']
+```
+
+---
+
+### `WAGTAILDOCS_MAX_UPLOAD_SIZE`
+
+Maximum document upload size in bytes. If unset, no size limit is enforced.
+
+```python
+WAGTAILDOCS_MAX_UPLOAD_SIZE = 10 * 1024 * 1024  # 10 MB
+```
+
+---
+
+## User management
+
+### `WAGTAIL_PASSWORD_MANAGEMENT_ENABLED`
+
+Allow users to change their own passwords (default: `True`).
+
+```python
+WAGTAIL_PASSWORD_MANAGEMENT_ENABLED = True
+```
+
+---
+
+### `WAGTAIL_PASSWORD_RESET_ENABLED`
+
+Allow users to reset their passwords via email (default: same as `WAGTAIL_PASSWORD_MANAGEMENT_ENABLED`). Reset emails are sent from `DEFAULT_FROM_EMAIL`.
+
+```python
+WAGTAIL_PASSWORD_RESET_ENABLED = True
+```
+
+---
+
+### `WAGTAILUSERS_PASSWORD_ENABLED`
+
+Show password fields when creating or editing users in **Settings > Users** (default: `True`). Set to `False` when using external authentication such as LDAP.
+
+```python
+WAGTAILUSERS_PASSWORD_ENABLED = False
+```
+
+---
+
+### `WAGTAILUSERS_PASSWORD_REQUIRED`
+
+Require a password when creating a new user (default: `True`). Ignored when `WAGTAILUSERS_PASSWORD_ENABLED` is `False`.
+
+```python
+WAGTAILUSERS_PASSWORD_REQUIRED = False
+```
+
+---
+
+### `WAGTAIL_EMAIL_MANAGEMENT_ENABLED`
+
+Allow users to change their own email address (default: `True`).
+
+```python
+WAGTAIL_EMAIL_MANAGEMENT_ENABLED = True
+```
+
+---
+
+### `WAGTAILADMIN_LOGIN_URL`
+
+URL to redirect unauthenticated users to when they try to access the admin. Defaults to `/admin/login/`.
+
+```python
+WAGTAILADMIN_LOGIN_URL = 'https://example.com/login/'
+```
+
+---
+
+## User preferences
+
+### `WAGTAIL_GRAVATAR_PROVIDER_URL`
+
+URL base for fetching user avatars (default: `'//www.gravatar.com/avatar'`). Set to `None` to disable remote avatar lookups entirely.
+
+```python
+WAGTAIL_GRAVATAR_PROVIDER_URL = '//robohash.org'
+```
+
+---
+
+### `WAGTAIL_USER_TIME_ZONES`
+
+List of time zones users can select for the admin interface. Defaults to all time zones returned by `zoneinfo.available_timezones()`. When zero or one time zone is configured, the account settings form for time zones is hidden.
+
+```python
+WAGTAIL_USER_TIME_ZONES = ['America/Chicago', 'Australia/Sydney', 'Europe/Rome']
+```
+
+---
+
+### `WAGTAILADMIN_PERMITTED_LANGUAGES`
+
+List of `(language_code, display_name)` tuples defining which languages users can select for the admin UI. Defaults to all Wagtail-supported languages with at least 90% translation coverage.
+
+```python
+WAGTAILADMIN_PERMITTED_LANGUAGES = [
+    ('en', 'English'),
+    ('pt', 'Portuguese'),
+]
+```
+
+---
+
+## Email notifications
+
+### `WAGTAILADMIN_NOTIFICATION_FROM_EMAIL`
+
+Email address used as the sender for moderation notification emails. Falls back to Django's `DEFAULT_FROM_EMAIL` if unset.
+
+```python
+WAGTAILADMIN_NOTIFICATION_FROM_EMAIL = 'wagtail@myhost.io'
+```
+
+---
+
+### `WAGTAILADMIN_NOTIFICATION_USE_HTML`
+
+Send notification emails as HTML instead of plain text (default: `False`).
+
+```python
+WAGTAILADMIN_NOTIFICATION_USE_HTML = True
+```
+
+---
+
+### `WAGTAILADMIN_NOTIFICATION_INCLUDE_SUPERUSERS`
+
+Include superusers in moderation notification emails in addition to moderators (default: `True`).
+
+```python
+WAGTAILADMIN_NOTIFICATION_INCLUDE_SUPERUSERS = False
+```
+
+---
+
+## Update notifications
+
+### `WAGTAIL_ENABLE_UPDATE_CHECK`
+
+Check for newer Wagtail releases on the admin dashboard (default: `True`). Set to `False` to disable. Set to `"lts"` to notify only about new long-term support releases.
+
+```python
+WAGTAIL_ENABLE_UPDATE_CHECK = False
+```
+
+---
+
+### `WAGTAIL_ENABLE_WHATS_NEW_BANNER`
+
+Show a "What's new" banner on the dashboard after new releases (default: `True`).
+
+```python
+WAGTAIL_ENABLE_WHATS_NEW_BANNER = False
+```
+
+---
+
+## Frontend authentication
+
+### `WAGTAIL_PASSWORD_REQUIRED_TEMPLATE`
+
+Template for the "password required" form shown when a user accesses a private page.
+
+```python
+WAGTAIL_PASSWORD_REQUIRED_TEMPLATE = 'myapp/password_required.html'
+```
+
+---
+
+### `WAGTAILDOCS_PASSWORD_REQUIRED_TEMPLATE`
+
+Template for the "password required" form shown when a user accesses a private document collection.
+
+```python
+WAGTAILDOCS_PASSWORD_REQUIRED_TEMPLATE = 'myapp/document_password_required.html'
+```
+
+---
+
+### `WAGTAIL_FRONTEND_LOGIN_TEMPLATE`
+
+Template for the frontend login page.
+
+```python
+WAGTAIL_FRONTEND_LOGIN_TEMPLATE = 'myapp/login.html'
+```
+
+---
+
+### `WAGTAIL_FRONTEND_LOGIN_URL`
+
+URL to redirect unauthenticated frontend users to, instead of rendering a login template.
+
+```python
+WAGTAIL_FRONTEND_LOGIN_URL = '/accounts/login/'
+```
+
+---
+
+### `WAGTAIL_PRIVATE_PAGE_OPTIONS`
+
+Options for page privacy. Set `"SHARED_PASSWORD"` to `False` to remove the shared-password option.
+
+```python
+WAGTAIL_PRIVATE_PAGE_OPTIONS = {"SHARED_PASSWORD": False}
+```
+
+---
+
+## Tags
+
+### `TAGGIT_CASE_INSENSITIVE`
+
+Make tag matching case-insensitive (default: `False`).
+
+```python
+TAGGIT_CASE_INSENSITIVE = True
+```
+
+---
+
+### `WAGTAIL_TAG_SPACES_ALLOWED`
+
+Allow spaces in tag names (default: `True`).
+
+```python
+WAGTAIL_TAG_SPACES_ALLOWED = False
+```
+
+---
+
+### `WAGTAIL_TAG_LIMIT`
+
+Maximum number of tags that can be added to a model (default: `None` — no limit).
+
+```python
+WAGTAIL_TAG_LIMIT = 10
+```
+
+---
+
+## API
+
+### `WAGTAILAPI_BASE_URL`
+
+Base URL used for generating absolute document URLs in the API and for frontend cache invalidation.
+
+```python
+WAGTAILAPI_BASE_URL = 'https://api.example.com/'
+```
+
+---
+
+### `WAGTAILAPI_LIMIT_MAX`
+
+Maximum number of results a user can request in a single API call (default: `20`). Set to `None` for no limit.
+
+```python
+WAGTAILAPI_LIMIT_MAX = 500
+```
+
+---
+
+### `WAGTAILAPI_SEARCH_ENABLED`
+
+Enable full-text search on all API endpoints (default: `True`).
+
+```python
+WAGTAILAPI_SEARCH_ENABLED = False
+```
+
+---
+
+## Workflow
+
+### `WAGTAIL_WORKFLOW_ENABLED`
+
+Enable moderation workflows (default: `True`). When `False`, workflow submission options are hidden from editors and workflow configuration is removed from the admin.
+
+```python
+WAGTAIL_WORKFLOW_ENABLED = False
+```
+
+---
+
+### `WAGTAIL_WORKFLOW_REQUIRE_REAPPROVAL_ON_EDIT`
+
+Require all workflow tasks to re-approve a page if the page is edited while in moderation (default: `False`).
+
+```python
+WAGTAIL_WORKFLOW_REQUIRE_REAPPROVAL_ON_EDIT = True
+```
+
+---
+
+### `WAGTAIL_FINISH_WORKFLOW_ACTION`
+
+Dotted path to the function called when a workflow completes successfully (default: `'wagtail.workflows.publish_workflow_state'`). The function receives a `WorkflowState` object as its only positional argument.
+
+```python
+WAGTAIL_FINISH_WORKFLOW_ACTION = 'wagtail.workflows.publish_workflow_state'
+```
+
+---
+
+### `WAGTAIL_WORKFLOW_CANCEL_ON_PUBLISH`
+
+Cancel an in-progress workflow when the page is published directly (default: `True`).
+
+```python
+WAGTAIL_WORKFLOW_CANCEL_ON_PUBLISH = False
+```
+
+---
+
+## Embeds
+
+### `WAGTAILEMBEDS_RESPONSIVE_HTML`
+
+Add `class="responsive-object"` and an inline `padding-bottom` style to embeds to assist responsive sizing (default: `False`).
+
+```python
+WAGTAILEMBEDS_RESPONSIVE_HTML = True
+```
+
+---
+
+## Redirects
+
+### `WAGTAIL_REDIRECTS_FILE_STORAGE`
+
+Storage method for the redirect importer's uploaded file. Use `'cache'` in load-balanced or cloud environments where a shared filesystem is not available (default: `'tmp_file'`).
+
+```python
+WAGTAIL_REDIRECTS_FILE_STORAGE = 'cache'
+```
+
+---
+
+## Snippets
+
+### `WAGTAILSNIPPETS_MENU_SHOW_ALL`
+
+Always show the **Snippets** menu item and include all snippet models in its view, even when individual snippet models have their own menu items (default: `False`).
+
+```python
+WAGTAILSNIPPETS_MENU_SHOW_ALL = True
+```
+
+---
+
+## Static files
+
+### `WAGTAILADMIN_STATIC_FILE_VERSION_STRINGS`
+
+Add version query strings to static file URLs in the admin to bust browser caches after upgrades (default: `True`).
+
+```python
+WAGTAILADMIN_STATIC_FILE_VERSION_STRINGS = False
+```
+
+---
+
+## Form builder
+
+### `WAGTAILFORMS_HELP_TEXT_ALLOW_HTML`
+
+Render HTML tags in form field help text without escaping (default: `False`).
+
+```python
+WAGTAILFORMS_HELP_TEXT_ALLOW_HTML = True
+```
+
+<Warning>
+Enabling this setting allows editors to inject arbitrary HTML into pages. Only enable it when all editors are fully trusted.
+</Warning>

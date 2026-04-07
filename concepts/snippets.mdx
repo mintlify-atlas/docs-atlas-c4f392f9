@@ -1,0 +1,254 @@
+---
+title: Snippets
+description: How to register snippet models, use @register_snippet, access snippets in templates, and customize the snippet admin.
+---
+
+Snippets are pieces of content that do not need a full webpage to be rendered. They are useful for secondary content — such as headers, footers, sidebars, and reusable promotional items — that editors need to manage in the Wagtail admin without those items being pages.
+
+Snippets are plain Django models that do **not** inherit from `Page`. They are not organised into the Wagtail page tree, but they can be made editable by registering them with Wagtail.
+
+<Note>
+  Decide carefully whether a content type belongs as a snippet or a page. Snippets lack page features such as URL routing, publication scheduling, and tree ordering. If the content warrants its own URL, use a page instead.
+</Note>
+
+---
+
+## Registering snippets
+
+### Using `@register_snippet` as a decorator
+
+The quickest way to register a snippet is to apply `@register_snippet` directly to a model class:
+
+```python
+from django.db import models
+
+from wagtail.admin.panels import FieldPanel
+from wagtail.snippets.models import register_snippet
+
+
+@register_snippet
+class Advert(models.Model):
+    url = models.URLField(null=True, blank=True)
+    text = models.CharField(max_length=255)
+
+    panels = [
+        FieldPanel("url"),
+        FieldPanel("text"),
+    ]
+
+    def __str__(self):
+        return self.text
+```
+
+`@register_snippet` tells Wagtail to treat the model as a snippet. The `panels` list defines the fields shown on the editing page.
+
+<Tip>
+  Always define `__str__` on a snippet model. This is how snippet instances are listed in the Wagtail admin.
+</Tip>
+
+### Using `register_snippet` as a function (recommended)
+
+The recommended approach is to call `register_snippet` as a function in your `wagtail_hooks.py` file. This keeps Wagtail concerns separate from the Django model:
+
+```python
+# myapp/wagtail_hooks.py
+from wagtail.snippets.models import register_snippet
+
+from myapp.models import Advert
+
+register_snippet(Advert)
+```
+
+This approach also enables further customization through a `SnippetViewSet` subclass:
+
+```python
+# myapp/wagtail_hooks.py
+from wagtail.snippets.models import register_snippet
+from wagtail.snippets.views.snippets import SnippetViewSet
+from wagtail.admin.panels import FieldPanel
+
+from myapp.models import Advert
+
+
+class AdvertViewSet(SnippetViewSet):
+    model = Advert
+
+    panels = [
+        FieldPanel("url"),
+        FieldPanel("text"),
+    ]
+
+
+register_snippet(AdvertViewSet)
+```
+
+Defining `panels` on the `SnippetViewSet` rather than on the model class itself provides a clean separation between data storage concerns and admin UI concerns.
+
+---
+
+## Accessing snippets in templates
+
+### Via a custom template tag
+
+Create a template tag that queries the snippet model and passes the results to an inclusion template:
+
+```python
+# myapp/templatetags/demo_tags.py
+from django import template
+from demo.models import Advert
+
+register = template.Library()
+
+
+@register.inclusion_tag('demo/tags/adverts.html', takes_context=True)
+def adverts(context):
+    return {
+        'adverts': Advert.objects.all(),
+        'request': context['request'],
+    }
+```
+
+The inclusion template:
+
+```html+django
+{% for advert in adverts %}
+    <p>
+        <a href="{{ advert.url }}">
+            {{ advert.text }}
+        </a>
+    </p>
+{% endfor %}
+```
+
+Use the tag in a page template:
+
+```html+django
+{% load wagtailcore_tags demo_tags %}
+
+{% block content %}
+    {% adverts %}
+{% endblock %}
+```
+
+<Note>
+  Include `takes_context=True` and pass `'request': context['request']` so that Wagtail-specific template tags such as `{% pageurl %}` work correctly inside your snippet templates.
+</Note>
+
+### Binding a snippet to a page via a ForeignKey
+
+To associate a specific snippet instance with a page, add a `ForeignKey` field on the page model:
+
+```python
+from wagtail.models import Page
+from wagtail.admin.panels import FieldPanel
+
+class BookPage(Page):
+    advert = models.ForeignKey(
+        'demo.Advert',
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name='+'
+    )
+
+    content_panels = Page.content_panels + [
+        FieldPanel('advert'),
+    ]
+```
+
+The snippet is then accessible in the template as `page.advert`.
+
+### Attaching multiple snippets via an inline model
+
+To attach multiple snippet instances to a page, use an `Orderable` inline model with a `ParentalKey`:
+
+```python
+from django.db import models
+from wagtail.models import Page, Orderable
+from wagtail.admin.panels import FieldPanel, InlinePanel
+from modelcluster.fields import ParentalKey
+
+
+class BookPageAdvertPlacement(Orderable, models.Model):
+    page = ParentalKey(
+        'demo.BookPage',
+        on_delete=models.CASCADE,
+        related_name='advert_placements',
+    )
+    advert = models.ForeignKey(
+        'demo.Advert',
+        on_delete=models.CASCADE,
+        related_name='+',
+    )
+
+    panels = [
+        FieldPanel('advert'),
+    ]
+
+    def __str__(self):
+        return self.page.title + " -> " + self.advert.text
+
+
+class BookPage(Page):
+    content_panels = Page.content_panels + [
+        InlinePanel('advert_placements'),
+    ]
+```
+
+In the template:
+
+```html+django
+{% for placement in page.advert_placements.all %}
+    <p>
+        <a href="{{ placement.advert.url }}">
+            {{ placement.advert.text }}
+        </a>
+    </p>
+{% endfor %}
+```
+
+---
+
+## Customizing the snippet admin
+
+### Panels defined on the model
+
+When using the decorator approach, define `panels` (or `edit_handler`) directly on the model class:
+
+```python
+@register_snippet
+class Advert(models.Model):
+    url = models.URLField(null=True, blank=True)
+    text = models.CharField(max_length=255)
+
+    panels = [
+        FieldPanel("url"),
+        FieldPanel("text"),
+    ]
+```
+
+### Panels defined on a SnippetViewSet
+
+When using the function approach, panels can be defined on a `SnippetViewSet` subclass. For more advanced customizations, override `get_edit_handler`:
+
+```python
+from wagtail.snippets.views.snippets import SnippetViewSet
+from wagtail.admin.panels import FieldPanel, MultiFieldPanel
+
+
+class AdvertViewSet(SnippetViewSet):
+    model = Advert
+
+    def get_edit_handler(self):
+        return MultiFieldPanel([
+            FieldPanel("url"),
+            FieldPanel("text"),
+        ], heading="Advert details")
+
+
+register_snippet(AdvertViewSet)
+```
+
+<Tip>
+  Registering snippets via `SnippetViewSet` in `wagtail_hooks.py` is the preferred pattern for new projects. It allows you to add search, filtering, ordering, and custom views later without touching the model file.
+</Tip>

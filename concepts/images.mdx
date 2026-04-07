@@ -1,0 +1,343 @@
+---
+title: Image management
+description: How to upload images, generate renditions, set focal points, use images in templates, and extend the AbstractImage model.
+---
+
+Wagtail ships with a full image management system. Editors upload images once through the Wagtail admin and re-use them across any number of pages. At render time, Wagtail generates **renditions** — resized and cropped derivatives of the original — on demand and caches them for subsequent requests.
+
+---
+
+## The `AbstractImage` model
+
+All images are stored in a model that inherits from `wagtail.images.models.AbstractImage`. The built-in `Image` model provides the following fields:
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `title` | `CharField` | Human-readable name shown in the admin |
+| `file` | `WagtailImageField` | The uploaded image file |
+| `description` | `CharField` | Optional description |
+| `width` / `height` | `IntegerField` | Stored automatically from the file |
+| `created_at` | `DateTimeField` | Upload timestamp |
+| `focal_point_x/y/width/height` | `PositiveIntegerField` | Focal point used for smart cropping |
+| `file_size` | `PositiveIntegerField` | File size in bytes |
+| `file_hash` | `CharField` | SHA-1 hash for deduplication |
+| `tags` | `TaggableManager` | django-taggit tags |
+
+### Custom image model
+
+To add your own fields, subclass `AbstractImage` and point `WAGTAILIMAGES_IMAGE_MODEL` to it in settings:
+
+```python
+# models.py
+from django.db import models
+from wagtail.images.models import AbstractImage, AbstractRendition
+
+
+class CustomImage(AbstractImage):
+    caption = models.CharField(max_length=255, blank=True)
+
+    admin_form_fields = AbstractImage.admin_form_fields + ('caption',)
+
+
+class CustomRendition(AbstractRendition):
+    image = models.ForeignKey(
+        CustomImage,
+        on_delete=models.CASCADE,
+        related_name='renditions',
+    )
+
+    class Meta:
+        unique_together = (('image', 'filter_spec', 'focal_point_key'),)
+```
+
+```python
+# settings.py
+WAGTAILIMAGES_IMAGE_MODEL = 'myapp.CustomImage'
+```
+
+<Warning>
+  If your site has an `AbstractImage` subclass, additional fields you add (such as `caption`) are on the image object itself, **not** on the rendition. Access them as `page.photo.caption`, not via the rendition variable.
+</Warning>
+
+---
+
+## Using images in templates
+
+### The `{% image %}` tag
+
+Load the `wagtailimages_tags` library and pass an image object and a resize rule:
+
+```html+django
+{% load wagtailimages_tags %}
+
+{% image page.photo width-400 %}
+
+{% image page.photo fill-80x80 %}
+```
+
+Both arguments are required. The resize rule must not contain spaces.
+
+### Resize rules
+
+<AccordionGroup>
+  <Accordion title="width-N">
+    Reduces the image width to `N` pixels, preserving aspect ratio.
+
+    ```html+django
+    {% image page.photo width-640 %}
+    ```
+  </Accordion>
+  <Accordion title="height-N">
+    Reduces the image height to `N` pixels, preserving aspect ratio.
+
+    ```html+django
+    {% image page.photo height-480 %}
+    ```
+  </Accordion>
+  <Accordion title="fill-WxH">
+    Crops and resizes to exactly `W×H` pixels. Respects the focal point when set.
+
+    ```html+django
+    {% image page.photo fill-200x200 %}
+    ```
+
+    Append `-c<percentage>` to crop more tightly toward the focal point:
+
+    ```html+django
+    {% image page.photo fill-200x200-c75 %}
+    ```
+  </Accordion>
+  <Accordion title="max-WxH">
+    Fits within the given dimensions without exceeding either side.
+
+    ```html+django
+    {% image page.photo max-1000x500 %}
+    ```
+  </Accordion>
+  <Accordion title="min-WxH">
+    Ensures the image covers the given dimensions. May produce a slightly larger image.
+
+    ```html+django
+    {% image page.photo min-500x200 %}
+    ```
+  </Accordion>
+  <Accordion title="scale-P">
+    Resizes the image to `P`% of its original dimensions.
+
+    ```html+django
+    {% image page.photo scale-50 %}
+    ```
+  </Accordion>
+  <Accordion title="original">
+    Renders the image at its original size without modification.
+
+    ```html+django
+    {% image page.photo original %}
+    ```
+  </Accordion>
+</AccordionGroup>
+
+<Note>
+  Wagtail does not support upscaling. Small images will render at their native dimensions rather than being enlarged. Aspect ratios are always preserved except when using `fill`.
+</Note>
+
+### Adding HTML attributes
+
+Pass extra attributes directly on the tag:
+
+```html+django
+{% image page.photo width-400 class="hero-image" id="main-photo" %}
+```
+
+Override the automatically generated `alt` text by providing your own:
+
+```html+django
+{% image page.photo width-400 alt="A pied wagtail on a fence post" %}
+```
+
+### Accessing rendition properties with `as`
+
+Use the Django `as` syntax to assign the rendition to a variable and access its properties:
+
+```html+django
+{% image page.photo width-400 as tmp_photo %}
+
+<img src="{{ tmp_photo.url }}"
+     width="{{ tmp_photo.width }}"
+     height="{{ tmp_photo.height }}"
+     alt="{{ tmp_photo.alt }}"
+     class="my-custom-class" />
+```
+
+Available rendition properties:
+
+| Property | Description |
+|----------|-------------|
+| `url` | URL to the resized image file |
+| `full_url` | Absolute URL (requires `WAGTAILADMIN_BASE_URL`) |
+| `width` | Image width after resizing |
+| `height` | Image height after resizing |
+| `alt` | Alt text derived from the image title |
+| `attrs` | Shorthand for `src`, `width`, `height`, and `alt` as a single attribute string |
+
+```html+django
+<img {{ tmp_photo.attrs }} class="my-custom-class" />
+```
+
+---
+
+## Multiple formats and responsive images
+
+### The `{% picture %}` tag
+
+Render an image in multiple formats with a `<picture>` element and browser-negotiated fallback:
+
+```html+django
+{% picture page.photo format-{avif,webp,jpeg} width-400 %}
+```
+
+This outputs:
+
+```html
+<picture>
+    <source srcset="/media/images/photo.width-400.avif" type="image/avif">
+    <source srcset="/media/images/photo.width-400.webp" type="image/webp">
+    <img src="/media/images/photo.width-400.jpg" alt="..." width="400" height="300">
+</picture>
+```
+
+### The `{% srcset_image %}` tag
+
+Generate an `<img>` with a `srcset` attribute for responsive loading:
+
+```html+django
+{% srcset_image page.photo width-{400,800} sizes="(max-width: 600px) 400px, 80vw" %}
+```
+
+---
+
+## Output format
+
+PNG and JPEG files are kept in their original format. GIF, BMP, WebP, and AVIF files are converted to PNG when resized unless you specify a format explicitly:
+
+```html+django
+{% image page.photo width-400 format-jpeg %}
+{% image page.photo width-400 format-webp %}
+{% image page.photo width-400 format-avif %}
+{% image page.photo width-400 format-avif-lossless %}
+```
+
+---
+
+## Image quality
+
+Default quality settings are JPEG: 76, WebP: 80, AVIF: 61.
+
+### Global quality settings
+
+```python
+# settings.py
+WAGTAILIMAGES_JPEG_QUALITY = 40
+WAGTAILIMAGES_WEBP_QUALITY = 45
+WAGTAILIMAGES_AVIF_QUALITY = 50
+```
+
+After changing these settings, delete existing renditions so they regenerate:
+
+```python
+from wagtail.images.models import Rendition
+Rendition.objects.all().delete()
+```
+
+Or use the management command:
+
+```sh
+./manage.py wagtail_update_image_renditions --purge
+```
+
+### Per-tag quality
+
+```html+django
+{% image page.photo width-400 format-jpeg jpegquality-85 %}
+{% image page.photo width-400 format-webp webpquality-87 %}
+{% image page.photo width-400 format-avif avifquality-73 %}
+```
+
+---
+
+## Focal points
+
+Editors can mark a focal point on an image in the Wagtail admin. When the `fill` resize rule is applied, Wagtail crops to keep the focal point visible.
+
+The focal point is stored as four fields on the image model:
+
+```python
+focal_point_x = models.PositiveIntegerField(null=True, blank=True)
+focal_point_y = models.PositiveIntegerField(null=True, blank=True)
+focal_point_width = models.PositiveIntegerField(null=True, blank=True)
+focal_point_height = models.PositiveIntegerField(null=True, blank=True)
+```
+
+Use the `-c<percentage>` suffix on `fill` to control how close the crop gets to the focal point:
+
+```html+django
+{% image page.photo fill-200x200-c100 %}
+```
+
+---
+
+## Adding default attributes to all images
+
+Create a custom `AppConfig` and replace `wagtail.images` in `INSTALLED_APPS`:
+
+```python
+# apps.py
+from wagtail.images.apps import WagtailImagesAppConfig
+
+class CustomImagesAppConfig(WagtailImagesAppConfig):
+    default_attrs = {"decoding": "async", "loading": "lazy"}
+```
+
+```python
+# settings.py
+INSTALLED_APPS = [
+    "myapplication.apps.CustomImagesAppConfig",
+    # "wagtail.images",  # replaced by the line above
+]
+```
+
+This applies `decoding="async" loading="lazy"` to all `{% image %}` tags, as well as images embedded in rich text and `ImageBlock` blocks.
+
+---
+
+## SVG images
+
+Enable SVG uploads by adding `"svg"` to `WAGTAILIMAGES_EXTENSIONS`:
+
+```python
+WAGTAILIMAGES_EXTENSIONS = ["avif", "gif", "jpg", "jpeg", "png", "webp", "svg"]
+```
+
+<Warning>
+  SVGs rendered via `{% image %}` are output as `<img>` elements, so embedded scripts are not executed. However, if a user navigates directly to the SVG file URL, scripts may run. Mitigate this by setting `Content-Security-Policy: default-src 'none'` or `Content-Disposition: attachment` headers for SVG responses.
+</Warning>
+
+Use the `preserve-svg` argument to prevent unsupported operations (such as format conversion) from being applied to SVG files in a mixed-image loop:
+
+```html+django
+{% for picture in pictures %}
+    {% image picture fill-400x400 format-webp preserve-svg %}
+{% endfor %}
+```
+
+---
+
+## Generating renditions in Python
+
+All image transformations are also available in Python code:
+
+```python
+image = page.feed_image
+rendition = image.get_rendition('width-300')
+print(rendition.url)
+```

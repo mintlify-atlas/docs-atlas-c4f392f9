@@ -1,0 +1,493 @@
+---
+title: "Panels reference"
+description: "Reference for all built-in Wagtail panel types. Panels define the editing interface for pages and snippets, mapping model fields to form inputs in the admin."
+---
+
+Panels are defined on a model using `content_panels`, `promote_panels`, or `panels` class attributes. Wagtail reads these lists to render the editing form.
+
+All panel types are importable from `wagtail.admin.panels`.
+
+```python
+from wagtail.admin.panels import (
+    FieldPanel,
+    MultiFieldPanel,
+    InlinePanel,
+    FieldRowPanel,
+    TabbedInterface,
+    ObjectList,
+    HelpPanel,
+    PageChooserPanel,
+    TitleFieldPanel,
+)
+```
+
+---
+
+## FieldPanel
+
+`FieldPanel` is the standard panel for displaying a Django model field.
+
+**Signature:** `FieldPanel(field_name, widget=None, disable_comments=None, permission=None, read_only=False, required_on_save=None, attrs=None, **kwargs)`
+
+<AccordionGroup>
+  <Accordion title="Parameters">
+    <ParamField path="field_name" type="str" required>
+      The name of the model field or property to display.
+    </ParamField>
+    <ParamField path="widget" type="Widget" default="None">
+      A Django form widget to use instead of the default for this field type.
+    </ParamField>
+    <ParamField path="disable_comments" type="bool" default="None">
+      Set to `True` to prevent the field-level comment button from appearing for this panel.
+    </ParamField>
+    <ParamField path="permission" type="str" default="None">
+      A permission codename (e.g. `'myapp.change_blog_category'`). The field is hidden from users who do not have this permission. Use any arbitrary string (e.g. `'superuser'`) to restrict to superusers only.
+    </ParamField>
+    <ParamField path="read_only" type="bool" default="False">
+      When `True`, the field value is displayed but cannot be changed. For `StreamField` and `RichTextField`, the value is redacted to prevent insecure HTML rendering mid-form.
+    </ParamField>
+    <ParamField path="required_on_save" type="bool" default="None">
+      When `True`, required validation is enforced even when saving as a draft. By default, required validation is only enforced on publish. Non-nullable non-text fields (e.g. `IntegerField` without `null=True`) are always enforced.
+    </ParamField>
+    <ParamField path="attrs" type="dict" default="None">
+      HTML attributes to set on the rendered panel element. Values of `True` or `False` are rendered as HTML5 boolean attributes.
+    </ParamField>
+  </Accordion>
+  <Accordion title="Common keyword arguments (inherited from Panel)">
+    - `heading` — override the panel heading; defaults to the field's `verbose_name`
+    - `icon` — icon name shown next to the heading
+    - `classname` — CSS classes on the panel `<section>` element; use `'collapsed'` to collapse by default
+    - `help_text` — override the help text shown above the input
+  </Accordion>
+  <Accordion title="Example">
+    ```python
+    from wagtail.models import Page
+    from wagtail.admin.panels import FieldPanel
+
+    class BlogPage(Page):
+        body = models.TextField()
+        publication_date = models.DateField()
+
+        content_panels = Page.content_panels + [
+            FieldPanel('body'),
+            FieldPanel('publication_date'),
+        ]
+    ```
+  </Accordion>
+</AccordionGroup>
+
+<Tip>
+A plain string in a panels list is equivalent to `FieldPanel` with no extra arguments:
+
+```python
+content_panels = Page.content_panels + ["title", "body"]
+# same as:
+content_panels = Page.content_panels + [FieldPanel('title'), FieldPanel('body')]
+```
+</Tip>
+
+---
+
+## TitleFieldPanel
+
+A specialized `FieldPanel` for page title fields. It adds default CSS classes, a placeholder, and widget attributes to enable automatic slug synchronization.
+
+**Signature:** `TitleFieldPanel(field_name, widget=None, **kwargs)`
+
+All `FieldPanel` arguments are accepted. Wagtail uses this in `Page.content_panels` for the `title` field.
+
+```python
+from wagtail.admin.panels import TitleFieldPanel
+
+content_panels = [
+    TitleFieldPanel('title'),
+]
+```
+
+---
+
+## MultiFieldPanel
+
+Groups multiple fields or choosers under a single heading.
+
+**Signature:** `MultiFieldPanel(children=(), *args, permission=None, **kwargs)`
+
+<AccordionGroup>
+  <Accordion title="Parameters">
+    <ParamField path="children" type="list | tuple" required>
+      A list or tuple of child panel instances.
+    </ParamField>
+    <ParamField path="permission" type="str" default="None">
+      Permission codename. If the current user lacks this permission, the entire panel group is hidden.
+    </ParamField>
+    <ParamField path="attrs" type="dict" default="None">
+      HTML attributes to set on the rendered panel element.
+    </ParamField>
+  </Accordion>
+  <Accordion title="Example">
+    ```python
+    from wagtail.admin.panels import MultiFieldPanel, FieldPanel
+
+    content_panels = [
+        MultiFieldPanel(
+            [
+                FieldPanel('cover'),
+                FieldPanel('book_file'),
+                FieldPanel('publisher'),
+            ],
+            heading="Book details",
+            classname="collapsed",
+        ),
+    ]
+    ```
+  </Accordion>
+</AccordionGroup>
+
+<Tip>
+Add `classname="collapsed"` to collapse the panel by default in the editor.
+</Tip>
+
+---
+
+## InlinePanel
+
+Creates a formset for editing a set of related child objects (a "cluster"), linked via a `ParentalKey`.
+
+**Signature:** `InlinePanel(relation_name, panels=None, label='', min_num=None, max_num=None, **kwargs)`
+
+<AccordionGroup>
+  <Accordion title="Parameters">
+    <ParamField path="relation_name" type="str" required>
+      The `related_name` value given to the `ParentalKey` on the child model.
+    </ParamField>
+    <ParamField path="panels" type="list" default="None">
+      The panels for the child object's form. If not specified, Wagtail uses the `panels` definition on the child model.
+    </ParamField>
+    <ParamField path="label" type="str" default="''">
+      Text for the "Add" button and the child panel heading. Used as the heading when `heading` is not set.
+    </ParamField>
+    <ParamField path="min_num" type="int" default="None">
+      Minimum number of child forms a user must submit.
+    </ParamField>
+    <ParamField path="max_num" type="int" default="None">
+      Maximum number of child forms a user can submit.
+    </ParamField>
+    <ParamField path="attrs" type="dict" default="None">
+      HTML attributes to set on the rendered panel element.
+    </ParamField>
+  </Accordion>
+  <Accordion title="Example">
+    ```python
+    from modelcluster.fields import ParentalKey
+    from wagtail.models import Page, Orderable
+    from wagtail.admin.panels import InlinePanel, FieldPanel
+
+    class BlogPageRelatedLink(Orderable):
+        page = ParentalKey('BlogPage', on_delete=models.CASCADE, related_name='related_links')
+        name = models.CharField(max_length=255)
+        url = models.URLField()
+
+        panels = [
+            FieldPanel('name'),
+            FieldPanel('url'),
+        ]
+
+    class BlogPage(Page):
+        content_panels = Page.content_panels + [
+            InlinePanel('related_links', label="Related links"),
+        ]
+    ```
+  </Accordion>
+  <Accordion title="JavaScript DOM events">
+    You can listen for these events on `InlinePanel` items:
+
+    ```javascript
+    document.addEventListener('w-formset:ready', (event) => {
+        console.info('formset ready', event);
+    });
+    document.addEventListener('w-formset:added', (event) => {
+        console.info('item added', event);
+    });
+    document.addEventListener('w-formset:removed', (event) => {
+        console.info('item removed', event);
+    });
+    ```
+  </Accordion>
+</AccordionGroup>
+
+---
+
+## MultipleChooserPanel
+
+A variant of `InlinePanel` for inline models that include a `ForeignKey` to a model with a Wagtail chooser interface (images, documents, snippets, pages, or any model with a registered `ChooserViewSet`).
+
+Instead of inserting a blank form, the "Add" button opens the chooser modal in multi-select mode and pre-fills the new forms.
+
+**Signature:** `MultipleChooserPanel(relation_name, chooser_field_name=None, panels=None, label='', min_num=None, max_num=None, **kwargs)`
+
+<AccordionGroup>
+  <Accordion title="Additional parameter">
+    <ParamField path="chooser_field_name" type="str" required>
+      The name of the `ForeignKey` field on the child model that the chooser is linked to.
+    </ParamField>
+  </Accordion>
+  <Accordion title="Example">
+    ```python
+    from wagtail.admin.panels import MultipleChooserPanel
+
+    class BlogPage(Page):
+        content_panels = Page.content_panels + [
+            MultipleChooserPanel(
+                'gallery_images',
+                label="Gallery images",
+                chooser_field_name="image",
+            ),
+        ]
+    ```
+  </Accordion>
+</AccordionGroup>
+
+---
+
+## FieldRowPanel
+
+Arranges child panels in a horizontal row rather than stacking them vertically.
+
+**Signature:** `FieldRowPanel(children=(), *args, permission=None, **kwargs)`
+
+<AccordionGroup>
+  <Accordion title="Parameters">
+    <ParamField path="children" type="list | tuple" required>
+      A list or tuple of child panels to place on the row.
+    </ParamField>
+    <ParamField path="permission" type="str" default="None">
+      Permission codename. The panel row is hidden from users lacking this permission.
+    </ParamField>
+    <ParamField path="attrs" type="dict" default="None">
+      HTML attributes to set on the rendered panel element.
+    </ParamField>
+  </Accordion>
+  <Accordion title="Column widths">
+    By default, columns are equal-width. Apply `col1` through `col12` CSS class names (via `classname`) to child panels to override widths in a 12-column grid. For example, `col3` = 25%, `col4` = 33%, `col6` = 50%.
+  </Accordion>
+  <Accordion title="Example">
+    ```python
+    from wagtail.admin.panels import FieldRowPanel, FieldPanel
+
+    content_panels = [
+        FieldRowPanel([
+            FieldPanel('start_date'),
+            FieldPanel('end_date'),
+        ]),
+    ]
+    ```
+  </Accordion>
+</AccordionGroup>
+
+---
+
+## TabbedInterface
+
+Presents multiple groups of panels as tabs.
+
+**Signature:** `TabbedInterface(children=(), *args, **kwargs)`
+
+<AccordionGroup>
+  <Accordion title="Parameters">
+    <ParamField path="children" type="list | tuple" required>
+      A list of `ObjectList` instances, one per tab.
+    </ParamField>
+  </Accordion>
+  <Accordion title="Example">
+    ```python
+    from wagtail.admin.panels import TabbedInterface, ObjectList, FieldPanel
+
+    class BlogPage(Page):
+        # ... fields ...
+
+        content_panels = ObjectList([
+            FieldPanel('title'),
+            FieldPanel('body'),
+        ], heading="Content")
+
+        promote_panels = ObjectList([
+            FieldPanel('slug'),
+            FieldPanel('seo_title'),
+        ], heading="SEO")
+
+        edit_handler = TabbedInterface([content_panels, promote_panels])
+    ```
+  </Accordion>
+</AccordionGroup>
+
+---
+
+## ObjectList
+
+A list of panels that can be given a heading. Typically used as a tab within `TabbedInterface`.
+
+**Signature:** `ObjectList(children=(), *args, **kwargs)`
+
+```python
+from wagtail.admin.panels import ObjectList, FieldPanel
+
+content_panels = ObjectList([
+    FieldPanel('title'),
+    FieldPanel('body'),
+], heading="Content")
+```
+
+---
+
+## HelpPanel
+
+Displays static HTML content or a rendered template in the editing interface.
+
+**Signature:** `HelpPanel(content='', template=None, **kwargs)`
+
+<AccordionGroup>
+  <Accordion title="Parameters">
+    <ParamField path="content" type="str" default="''">
+      An HTML string to display in the panel.
+    </ParamField>
+    <ParamField path="template" type="str" default="None">
+      Path to a Django template that renders the full panel HTML.
+    </ParamField>
+    <ParamField path="attrs" type="dict" default="None">
+      HTML attributes to set on the rendered panel element.
+    </ParamField>
+  </Accordion>
+  <Accordion title="Example">
+    ```python
+    from wagtail.admin.panels import HelpPanel
+
+    content_panels = [
+        HelpPanel(content="<p>Fill in all fields before publishing.</p>"),
+    ]
+    ```
+  </Accordion>
+</AccordionGroup>
+
+---
+
+## PageChooserPanel
+
+A field panel for `ForeignKey` fields pointing to `Page` models. Provides page-specific chooser behavior including page type filtering.
+
+**Signature:** `PageChooserPanel(field_name, page_type=None, can_choose_root=False)`
+
+<AccordionGroup>
+  <Accordion title="Parameters">
+    <ParamField path="field_name" type="str" required>
+      The name of the `ForeignKey` field on the model.
+    </ParamField>
+    <ParamField path="page_type" type="str | list" default="None">
+      Filter the chooser to pages of this type. Accepts an `"appname.ModelName"` string, or a list of such strings to allow multiple types.
+    </ParamField>
+    <ParamField path="can_choose_root" type="bool" default="False">
+      When `True`, allows the editor to choose the tree root as the target page.
+    </ParamField>
+  </Accordion>
+  <Accordion title="Example">
+    ```python
+    from wagtail.models import Page
+    from wagtail.admin.panels import PageChooserPanel
+
+    class BookPage(Page):
+        related_page = models.ForeignKey(
+            'wagtailcore.Page',
+            null=True,
+            blank=True,
+            on_delete=models.SET_NULL,
+            related_name='+',
+        )
+
+        content_panels = Page.content_panels + [
+            PageChooserPanel('related_page', 'demo.PublisherPage'),
+        ]
+    ```
+  </Accordion>
+</AccordionGroup>
+
+<Note>
+`FieldPanel` also supports `ForeignKey` fields pointing to `Page` models. Use `PageChooserPanel` explicitly when you need page-type filtering or other page-specific options.
+</Note>
+
+---
+
+## Panel customization
+
+All panels accept these additional keyword arguments:
+
+| Argument | Type | Description |
+|---|---|---|
+| `heading` | `str` | Panel heading. Defaults to the field's `verbose_name` for `FieldPanel`. |
+| `icon` | `str` | Icon name from the Wagtail icon set. |
+| `classname` | `str` | CSS classes on the panel element. Use `'collapsed'` to collapse by default. |
+| `help_text` | `str` | Help text shown above the input. |
+| `attrs` | `dict` | Custom HTML attributes on the panel element. |
+| `permission` | `str` | Permission codename. Panel is hidden from users lacking this permission. |
+
+### Permission-restricted panels
+
+```python
+content_panels = [
+    FieldPanel("notes"),
+    MultiFieldPanel(
+        [
+            FieldPanel("cost"),
+            FieldPanel("details"),
+        ],
+        heading="Budget details",
+        classname="collapsed",
+        permission="submit"
+    ),
+    FieldPanel("budget_approval", permission="superuser"),
+]
+```
+
+### Placeholder text
+
+Pass a custom widget with a `placeholder` attribute to override the default placeholder:
+
+```python
+from django import forms
+from wagtail.admin.panels import FieldPanel
+
+class Book(models.Model):
+    title = models.CharField(max_length=256)
+
+    panels = [
+        FieldPanel('title', widget=forms.TextInput(attrs={'placeholder': 'Enter full title'})),
+    ]
+```
+
+---
+
+## Panel API
+
+The base `Panel` class provides these methods for building custom panel types:
+
+<AccordionGroup>
+  <Accordion title="Panel methods">
+    - `bind_to_model(model)` — returns a clone of the panel bound to the given model class
+    - `on_model_bound()` — called after the panel is bound to a model; override to perform setup
+    - `clone()` — returns a copy of the panel
+    - `clone_kwargs()` — returns the keyword arguments needed to reconstruct this panel
+    - `get_form_options()` — returns a dict of options to pass to the form class
+    - `get_form_class()` — returns the form class for this panel
+    - `get_bound_panel(instance, request, form, prefix)` — returns a `BoundPanel` instance
+    - `clean_name` *(property)* — a slugified version of the panel's heading
+  </Accordion>
+  <Accordion title="BoundPanel attributes">
+    A `BoundPanel` is returned by `get_bound_panel()` and provides:
+
+    - `panel` — the `Panel` instance
+    - `instance` — the model instance being edited
+    - `request` — the current HTTP request
+    - `form` — the bound form
+    - `prefix` — the form field prefix string
+    - `id_for_label()` — returns the HTML `id` for the panel's label
+    - `is_shown()` — returns `True` if the panel should be rendered
+  </Accordion>
+</AccordionGroup>

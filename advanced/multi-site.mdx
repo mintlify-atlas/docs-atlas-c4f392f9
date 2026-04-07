@@ -1,0 +1,213 @@
+---
+title: "Multi-site and multi-instance"
+description: "Configure multiple websites from a single Wagtail installation using the Site model, site roots, and per-domain request routing. Understand multi-instance and multi-tenancy trade-offs."
+---
+
+Wagtail supports several architectural patterns for running more than one website. Choosing the right pattern depends on how much content isolation you need.
+
+<CardGroup cols={3}>
+  <Card title="Multi-site" icon="sitemap">
+    One codebase, one server, one database. Multiple sites share content and a single admin. Built into Wagtail.
+  </Card>
+  <Card title="Multi-instance" icon="server">
+    One codebase, separate settings/database/media per site. Full content isolation at the cost of extra server processes.
+  </Card>
+  <Card title="Multi-tenancy" icon="building">
+    Single instance, full per-tenant isolation. Not yet fully supported by Wagtail — see the roadmap notes below.
+  </Card>
+</CardGroup>
+
+---
+
+## Multi-site
+
+Multi-site is Wagtail's built-in configuration for serving multiple websites from **one admin interface, one database, and one server process**.
+
+Content can be shared between sites. Permission scoping lets you restrict editors to specific page trees, image collections, and document collections — but complete separation of all content is difficult without extra customisation.
+
+### The `Site` model
+
+Wagtail's `Site` model (in `wagtail.models`) maps an incoming hostname to a root page. When a request arrives, Wagtail extracts the hostname and port, looks up the matching `Site`, and uses its `root_page` as the starting point for URL resolution.
+
+```python
+# wagtail/models/sites.py
+
+class Site(models.Model):
+    hostname = models.CharField(max_length=255, db_index=True)
+    port = models.IntegerField(
+        default=80,
+        help_text=(
+            "Set this to something other than 80 if you need a specific port number "
+            "to appear in URLs (e.g. development on port 8000). Does not affect "
+            "request handling (so port forwarding still works)."
+        ),
+    )
+    site_name = models.CharField(max_length=255, blank=True)
+    root_page = models.ForeignKey(
+        "Page",
+        related_name="sites_rooted_here",
+        on_delete=models.CASCADE,
+    )
+    is_default_site = models.BooleanField(
+        default=False,
+        help_text=(
+            "If true, this site will handle requests for all other hostnames "
+            "that do not have a site entry of their own"
+        ),
+    )
+
+    class Meta:
+        unique_together = ("hostname", "port")
+```
+
+Fields summary:
+
+| Field | Purpose |
+|---|---|
+| `hostname` | Domain name for this site (e.g. `www.example.com`) |
+| `port` | Port number — usually `80` or `443` |
+| `site_name` | Human-readable label shown in the admin |
+| `root_page` | The page at the root of this site's URL tree |
+| `is_default_site` | Catches requests that match no other hostname |
+
+### Request routing
+
+`Site.find_for_request(request)` resolves the correct `Site` for an incoming HTTP request. The lookup priority is:
+
+1. Exact hostname **and** port match
+2. Hostname match with `is_default_site=True`
+3. Default site only (different hostname)
+4. Hostname match without port match
+
+The resolved site object is cached on `request._wagtail_site` for the duration of the request.
+
+```python
+# wagtail/models/sites.py
+
+@staticmethod
+def find_for_request(request):
+    if request is None:
+        return None
+    if not hasattr(request, "_wagtail_site"):
+        site = Site._find_for_request(request)
+        request._wagtail_site = site
+    return request._wagtail_site
+```
+
+### Configuring sites in the admin
+
+Go to **Settings → Sites** in the Wagtail admin to add, edit, or remove site records. For each site you need:
+
+1. A hostname matching the domain you want to serve.
+2. A root page that exists somewhere in the page tree.
+3. Exactly one site marked as `is_default_site = True`.
+
+### Site-scoped content with foreign keys
+
+Link any model to a specific site by adding a `ForeignKey` to `Site`, then filter on `Site.find_for_request(request)` in your views:
+
+```python
+from wagtail.models import Site
+
+class SiteBranding(models.Model):
+    site = models.OneToOneField(
+        Site,
+        on_delete=models.CASCADE,
+        related_name='branding',
+    )
+    logo = models.ForeignKey('wagtailimages.Image', on_delete=models.SET_NULL, null=True)
+    primary_color = models.CharField(max_length=7)
+
+# In a view or template context processor:
+site = Site.find_for_request(request)
+branding = SiteBranding.objects.filter(site=site).first()
+```
+
+### Site settings
+
+Wagtail ships with `wagtail.contrib.settings` (`SiteSettings`), which provides per-site singleton models. These are a convenient way to store configuration such as social media links, logos, or theme choices without writing custom admin views.
+
+### Permissions
+
+Wagtail's permission system operates at the page-tree and collection level:
+
+- Grant editors permission to manage pages **under a specific root page** — naturally scoping them to one site.
+- Use **collections** to group images and documents, then restrict collection access to the relevant editor group.
+
+---
+
+## Multi-instance
+
+Multi-instance runs the **same project files** for multiple sites but gives each site its own settings file, database, and media directory. Each site is a separate server process.
+
+<Steps>
+  <Step title="Create per-site settings files">
+    Inherit from a shared base and override only what differs:
+
+    ```python
+    # settings/acom.py
+
+    from .base import *  # noqa
+
+    ALLOWED_HOSTS = ['a.com']
+    DATABASES["default"]["NAME"] = "acom"
+    DATABASES["default"]["PASSWORD"] = "password-for-acom"
+    MEDIA_ROOT = BASE_DIR / "acom-media"
+    ```
+  </Step>
+
+  <Step title="Start each instance with its settings">
+    Development:
+
+    ```bash
+    python manage.py runserver --settings settings.acom
+    ```
+
+    Production (uWSGI example):
+
+    ```ini
+    env = DJANGO_SETTINGS_MODULE=settings.acom
+    ```
+  </Step>
+
+  <Step title="Deploy as separate processes">
+    Because each instance has its own database and media folder, content cannot leak between sites. Deploying a code update means reloading all instances.
+  </Step>
+</Steps>
+
+<Note>
+Adding a new "tenant" in a multi-instance setup means adding a new settings file and spinning up a new process. This scales to a limited number of sites before server resource consumption becomes a concern.
+</Note>
+
+---
+
+## Multi-tenancy
+
+Multi-tenancy combines single-instance efficiency with per-tenant content isolation. **Wagtail does not fully support multi-tenancy today**, but it does provide building blocks:
+
+<AccordionGroup>
+  <Accordion title="What Wagtail supports today">
+    - `Site` model mapping hostnames to root pages
+    - Page-tree and collection-based permissions for editor groups
+    - Page API automatically scoped to the request hostname
+  </Accordion>
+
+  <Accordion title="Current limitations">
+    - Snippets are global — not scoped per site (workaround: use `wagtail-modelchooser` to filter chooser querysets)
+    - Site, site settings, user, and group management is not site-specific — any user with permission can edit all records
+    - Workflows and workflow tasks
+    - Redirects
+    - Site history
+  </Accordion>
+
+  <Accordion title="Community workarounds">
+    - Override Django/Wagtail admin templates to hide cross-site content.
+    - Add a `site` foreign key to a custom user model to link users to a specific site.
+    - Use `get_queryset` overrides in `ModelAdmin` to filter objects by site.
+    - Restrict `Site`, `SiteSettings`, and `User` management to superusers only.
+  </Accordion>
+</AccordionGroup>
+
+<Tip>
+If you are interested in contributing to multi-tenancy support, join the Wagtail Slack `#multi-tenancy` channel.
+</Tip>

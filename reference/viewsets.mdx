@@ -1,0 +1,443 @@
+---
+title: "ViewSets"
+description: "Reference for Wagtail ViewSets — SnippetViewSet, ModelViewSet, and related classes — including configuration options, view customisation, and how to register viewsets."
+---
+
+ViewSets are Wagtail's mechanism for defining a group of related admin views with shared properties as a single unit. They live in `wagtail.admin.viewsets`.
+
+```python
+from wagtail.admin.viewsets.model import ModelViewSet, ModelViewSetGroup
+from wagtail.snippets.views.snippets import SnippetViewSet, SnippetViewSetGroup
+```
+
+---
+
+## `ViewSet`
+
+Base class for all Wagtail viewsets. Provides URL management and admin menu integration.
+
+```python
+from wagtail.admin.viewsets.base import ViewSet
+```
+
+### Identity and URLs
+
+<ParamField body="name" type="str">
+  A unique name for the viewset, used as the URL prefix and namespace unless overridden. Derived from the model name when using `ModelViewSet`.
+</ParamField>
+
+<ParamField body="url_prefix" type="str">
+  Explicit URL prefix. Defaults to the value of `name`.
+</ParamField>
+
+<ParamField body="url_namespace" type="str">
+  Explicit URL namespace. Defaults to the value of `name`.
+</ParamField>
+
+### Menu integration
+
+<ParamField body="icon" type="str">
+  Icon name for the viewset. Used in the admin menu and as the default for `menu_icon`.
+</ParamField>
+
+<ParamField body="menu_icon" type="str">
+  Icon used in the admin menu item. Defaults to `icon`.
+</ParamField>
+
+<ParamField body="menu_label" type="str">
+  Display label in the admin menu.
+</ParamField>
+
+<ParamField body="menu_name" type="str">
+  Internal name for the menu item, used to identify it in hooks.
+</ParamField>
+
+<ParamField body="menu_order" type="int">
+  Position of the menu item. Lower values appear higher. Default admin items use increments of 100.
+</ParamField>
+
+<ParamField body="menu_url" type="str">
+  URL for the menu item. Defaults to the first URL returned by `get_urlpatterns()`.
+</ParamField>
+
+<ParamField body="menu_item_class" type="type">
+  The class used to instantiate the menu item.
+</ParamField>
+
+<ParamField body="menu_hook" type="str">
+  The Wagtail hook name used to register the menu item (e.g. `'register_admin_menu_item'`).
+</ParamField>
+
+<ParamField body="add_to_admin_menu" type="bool" default="False">
+  When `True`, the viewset adds a top-level menu item to the Wagtail admin sidebar.
+</ParamField>
+
+<ParamField body="add_to_settings_menu" type="bool" default="False">
+  When `True`, the viewset adds a menu item to the Settings section.
+</ParamField>
+
+### Methods
+
+<ResponseField name="on_register()" type="None">
+  Called when the viewset is registered. Override to run setup logic after registration.
+</ResponseField>
+
+<ResponseField name="get_urlpatterns()" type="list">
+  Returns the list of URL patterns for this viewset.
+</ResponseField>
+
+<ResponseField name="get_url_name(view_name)" type="str">
+  Returns the namespaced URL name for a view within this viewset.
+</ResponseField>
+
+<ResponseField name="get_menu_item(order=None)" type="MenuItem">
+  Returns the menu item instance for this viewset.
+</ResponseField>
+
+---
+
+## `ViewSetGroup`
+
+Groups multiple `ViewSet` instances together under a single menu item.
+
+```python
+from wagtail.admin.viewsets.base import ViewSetGroup
+
+class MyGroup(ViewSetGroup):
+    menu_label = "Content"
+    menu_icon = "folder-open-inverse"
+    menu_order = 200
+    items = (MyFirstViewSet, MySecondViewSet)
+```
+
+<ParamField body="items" type="tuple | list" default="()">
+  `ViewSet` classes or instances to group together.
+</ParamField>
+
+<ParamField body="menu_icon" type="str">Icon for the group's menu item.</ParamField>
+<ParamField body="menu_label" type="str">Display label for the group in the admin menu.</ParamField>
+<ParamField body="menu_name" type="str">Internal name for the group menu item.</ParamField>
+<ParamField body="menu_order" type="int">Position in the admin sidebar.</ParamField>
+<ParamField body="menu_item_class" type="type">Class used to instantiate the group menu item.</ParamField>
+<ParamField body="add_to_admin_menu" type="bool" default="True">Adds the group to the main admin menu.</ParamField>
+
+---
+
+## `ModelViewSet`
+
+Extends `ViewSet` with a full CRUD interface (index, create, edit, delete, history, inspect, copy) for a Django model.
+
+```python
+from wagtail.admin.viewsets.model import ModelViewSet
+
+class PersonViewSet(ModelViewSet):
+    model = Person
+    form_fields = ['name', 'role', 'bio']
+    icon = 'user'
+    menu_label = "People"
+    menu_order = 300
+    list_display = ['name', 'role']
+    search_fields = ['name']
+    inspect_view_enabled = True
+```
+
+### Required
+
+<ParamField body="model" type="type" required>
+  The Django model class this viewset manages. The model's `model_name` is used as the URL prefix and namespace unless overridden.
+</ParamField>
+
+### Forms
+
+<ParamField body="form_fields" type="list[str]">
+  Model field names to include in the create/edit forms.
+</ParamField>
+
+<ParamField body="exclude_form_fields" type="list[str]">
+  Used instead of `form_fields` to include all model fields except those listed. Either `form_fields` or `exclude_form_fields` must be provided (unless `get_form_class()` is overridden).
+</ParamField>
+
+### Listing view
+
+<ParamField body="list_display" type="list">
+  Fields (or column objects) to display in the listing table.
+</ParamField>
+
+<ParamField body="list_filter" type="list | FilterSet">
+  Fields to expose as sidebar filters on the listing view. Accepts a list of field names or a `django-filter` `FilterSet` class.
+</ParamField>
+
+<ParamField body="filterset_class" type="type | None">
+  A `django-filter` `FilterSet` class to use for filtering. Takes precedence over `list_filter`.
+</ParamField>
+
+<ParamField body="list_per_page" type="int" default="20">
+  Number of items shown per page in the listing view.
+</ParamField>
+
+<ParamField body="ordering" type="str | list | None">
+  Default ordering for the listing queryset.
+</ParamField>
+
+<ParamField body="sort_order_field" type="str">
+  Field used for drag-and-drop ordering in the listing view. Set to `UNDEFINED` by default (disabled).
+</ParamField>
+
+### Search
+
+<ParamField body="search_fields" type="list[str] | None">
+  Fields to search across. When set, a search box appears on the listing view.
+</ParamField>
+
+<ParamField body="search_backend_name" type="str" default="'default'">
+  Name of the Wagtail search backend to use.
+</ParamField>
+
+### Export
+
+<ParamField body="list_export" type="list[str]">
+  Fields to include when exporting the listing as a spreadsheet.
+</ParamField>
+
+<ParamField body="export_headings" type="dict">
+  Maps field names to human-readable column headings in the export.
+</ParamField>
+
+<ParamField body="export_filename" type="str">
+  Base filename for spreadsheet exports (without extension).
+</ParamField>
+
+### Inspect view
+
+<ParamField body="inspect_view_enabled" type="bool" default="False">
+  When `True`, enables a read-only inspect view for individual objects.
+</ParamField>
+
+<ParamField body="inspect_view_fields" type="list[str]">
+  Fields to display in the inspect view. When empty, all fields are shown.
+</ParamField>
+
+<ParamField body="inspect_view_fields_exclude" type="list[str]">
+  Fields to exclude from the inspect view.
+</ParamField>
+
+### Copy view
+
+<ParamField body="copy_view_enabled" type="bool" default="True">
+  When `True`, a "Copy" action is available on each object.
+</ParamField>
+
+### Reference index
+
+<ParamField body="add_to_reference_index" type="bool" default="True">
+  When `True`, objects managed by this viewset are included in Wagtail's reference index (used to track cross-object references).
+</ParamField>
+
+### URL
+
+<ParamField body="pk_path_converter" type="str" default="'pk'">
+  Django URL path converter used for primary keys in URLs (e.g. `'int'`, `'str'`, `'slug'`).
+</ParamField>
+
+### View classes
+
+Override these to substitute custom view classes:
+
+| Attribute | Default view class |
+|-----------|-------------------|
+| `index_view_class` | `IndexView` |
+| `add_view_class` | `CreateView` |
+| `edit_view_class` | `EditView` |
+| `delete_view_class` | `DeleteView` |
+| `usage_view_class` | `UsageView` |
+| `history_view_class` | `HistoryView` |
+| `copy_view_class` | `CopyView` |
+| `inspect_view_class` | `InspectView` |
+
+### Template names
+
+Override these to use custom templates:
+
+| Attribute | Description |
+|-----------|-------------|
+| `template_prefix` | Directory prefix for all templates. |
+| `index_template_name` | Listing view template. |
+| `index_results_template_name` | Listing results partial (for AJAX). |
+| `create_template_name` | Create view template. |
+| `edit_template_name` | Edit view template. |
+| `delete_template_name` | Delete confirmation template. |
+| `history_template_name` | History view template. |
+| `inspect_template_name` | Inspect view template. |
+
+### Methods
+
+<ResponseField name="get_form_class(for_update=False)" type="ModelForm">
+  Returns the form class used for creating/editing objects. Override to provide a custom form.
+</ResponseField>
+
+<ResponseField name="get_edit_handler()" type="Panel | None">
+  Returns the edit handler (panel layout) for the create/edit forms.
+</ResponseField>
+
+<ResponseField name="get_permissions_to_register()" type="list">
+  Returns the list of permissions to register for this viewset's model.
+</ResponseField>
+
+---
+
+## `ModelViewSetGroup`
+
+Groups multiple `ModelViewSet` instances under a single admin menu entry.
+
+```python
+from wagtail.admin.viewsets.model import ModelViewSetGroup
+
+class PeopleGroup(ModelViewSetGroup):
+    menu_label = "People"
+    items = (PersonViewSet, OrganisationViewSet)
+```
+
+<ParamField body="menu_label" type="str">
+  Defaults to the title-cased `app_label` from the first viewset's model.
+</ParamField>
+
+---
+
+## `SnippetViewSet`
+
+Extends `ModelViewSet` with snippet-specific features: publishing, revisions, locking, previewing, and scheduling.
+
+```python
+from wagtail.snippets.views.snippets import SnippetViewSet
+
+class AdvertSnippetViewSet(SnippetViewSet):
+    model = Advert
+    icon = 'advert'
+    list_display = ['title', 'url']
+    search_fields = ['title']
+    inspect_view_enabled = True
+```
+
+### Snippet-specific attributes
+
+<ParamField body="model" type="type" required>
+  The snippet model. Required.
+</ParamField>
+
+<ParamField body="chooser_per_page" type="int" default="10">
+  Number of items per page in the snippet chooser modal.
+</ParamField>
+
+<ParamField body="admin_url_namespace" type="str">
+  URL namespace for the snippet's admin views. Defaults to `snippets_<app_label>_<model_name>`.
+</ParamField>
+
+<ParamField body="base_url_path" type="str">
+  URL path prefix for the snippet's admin views.
+</ParamField>
+
+<ParamField body="chooser_admin_url_namespace" type="str">
+  URL namespace for the chooser views.
+</ParamField>
+
+<ParamField body="chooser_base_url_path" type="str">
+  URL path prefix for the chooser views.
+</ParamField>
+
+### Snippet view classes
+
+In addition to the standard `ModelViewSet` view classes, `SnippetViewSet` adds:
+
+| Attribute | View |
+|-----------|------|
+| `revisions_view_class` | `RevisionsIndexView` |
+| `revisions_revert_view_class` | `RevisionsRevertView` |
+| `revisions_compare_view_class` | `RevisionsCompareView` |
+| `revisions_unschedule_view_class` | `RevisionsUnscheduleView` |
+| `unpublish_view_class` | `UnpublishView` |
+| `preview_on_add_view_class` | `PreviewOnCreateView` |
+| `preview_on_edit_view_class` | `PreviewOnEditView` |
+| `lock_view_class` | `LockView` |
+| `unlock_view_class` | `UnlockView` |
+| `chooser_viewset_class` | `SnippetChooserViewSet` |
+
+### Methods
+
+<ResponseField name="get_queryset(request)" type="QuerySet">
+  Returns the queryset of objects used across all views. Override to filter by request context.
+</ResponseField>
+
+<ResponseField name="get_edit_handler()" type="Panel | None">
+  Returns the edit handler (panel layout). Override to provide custom panel arrangements.
+</ResponseField>
+
+---
+
+## `SnippetViewSetGroup`
+
+Groups multiple `SnippetViewSet` instances under a single admin menu entry.
+
+```python
+from wagtail.snippets.views.snippets import SnippetViewSetGroup
+
+class MySnippetGroup(SnippetViewSetGroup):
+    menu_label = "Snippets"
+    items = (AdvertSnippetViewSet, ProductSnippetViewSet)
+```
+
+---
+
+## Registering viewsets
+
+### Registering a `SnippetViewSet`
+
+Use `register_snippet` with the viewset class (not the model):
+
+```python
+from wagtail.snippets.models import register_snippet
+from .viewsets import AdvertSnippetViewSet
+
+register_snippet(AdvertSnippetViewSet)
+```
+
+This is typically done in `wagtail_hooks.py`:
+
+```python
+# myapp/wagtail_hooks.py
+from wagtail.snippets.models import register_snippet
+from .viewsets import AdvertSnippetViewSet
+
+register_snippet(AdvertSnippetViewSet)
+```
+
+### Registering a `ModelViewSet`
+
+Use the `register_viewset` hook:
+
+```python
+# myapp/wagtail_hooks.py
+from wagtail import hooks
+from .viewsets import PersonViewSet
+
+@hooks.register('register_admin_viewset')
+def register_person_viewset():
+    return PersonViewSet('person')
+```
+
+### Registering a group
+
+Pass the group class directly:
+
+```python
+# myapp/wagtail_hooks.py
+from wagtail import hooks
+from .viewsets import PeopleGroup
+
+@hooks.register('register_admin_viewset')
+def register_people_group():
+    return PeopleGroup()
+```
+
+<Tip>
+  Place all viewset registrations in `wagtail_hooks.py` inside each Django app. Wagtail discovers and loads this file automatically.
+</Tip>

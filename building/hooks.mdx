@@ -1,0 +1,425 @@
+---
+title: The hooks system
+description: How Wagtail's hooks system works, how to register hooks with @hooks.register, key built-in hooks, writing wagtail_hooks.py, and controlling hook ordering.
+---
+
+Wagtail's hook system lets you register functions that run at defined points during Wagtail's execution — when a page is saved, when the admin menu is built, when a page is served, and many more. On startup, Wagtail searches every installed app for a `wagtail_hooks.py` module and executes it.
+
+<Note>
+Hooks are designed for view-level customization of the admin and front end. For model-level side effects — such as calling an external service when a page is saved — prefer [Django signals](https://docs.djangoproject.com/en/stable/topics/signals/), which fire regardless of which path triggered the action.
+</Note>
+
+## Registering a hook
+
+Use the `@hooks.register` decorator in `wagtail_hooks.py`:
+
+```python
+# myapp/wagtail_hooks.py
+
+from wagtail import hooks
+
+@hooks.register('name_of_hook')
+def my_hook_function(arg1, arg2):
+    # your code here
+    pass
+```
+
+You can also call `hooks.register` as a plain function if the handler is defined elsewhere:
+
+```python
+from wagtail import hooks
+from .handlers import my_hook_function
+
+hooks.register('name_of_hook', my_hook_function)
+```
+
+### How it works internally
+
+`wagtail/hooks.py` stores registered handlers in a module-level `_hooks` dict, keyed by hook name. Each entry is a list of `(fn, order)` tuples. `get_hooks()` sorts by order before returning:
+
+```python
+# wagtail/hooks.py (abridged)
+
+_hooks = {}
+
+def register(hook_name, fn=None, order=0):
+    if hook_name not in _hooks:
+        _hooks[hook_name] = []
+    _hooks[hook_name].append((fn, order))
+
+def get_hooks(hook_name):
+    """Return the hooks function sorted by their order."""
+    search_for_hooks()
+    hooks = _hooks.get(hook_name, [])
+    hooks = sorted(hooks, key=itemgetter(1))
+    return [hook[0] for hook in hooks]
+```
+
+`search_for_hooks()` imports every `wagtail_hooks` submodule from `INSTALLED_APPS` exactly once, which triggers all `@hooks.register` decorators.
+
+## Hook ordering
+
+When multiple functions are registered for the same hook, they run in order of `INSTALLED_APPS` by default. Pass an explicit `order` integer to control sequencing:
+
+```python
+@hooks.register('name_of_hook', order=-1)  # runs before all Wagtail core hooks
+def run_first(arg1, arg2):
+    pass
+
+@hooks.register('name_of_hook', order=1)   # runs after all Wagtail core hooks
+def run_after(arg1, arg2):
+    pass
+
+@hooks.register('name_of_hook', order=2)   # runs after run_after
+def run_last(arg1, arg2):
+    pass
+```
+
+Lower numbers run first. Wagtail's own internal hooks use `order=0`.
+
+## Key built-in hooks
+
+<AccordionGroup>
+
+  <Accordion title="before_serve_page — intercept page requests">
+
+Called before Wagtail calls `page.serve()`. Return an `HttpResponse` to short-circuit serving entirely:
+
+```python
+from django.http import HttpResponse
+from wagtail import hooks
+
+@hooks.register('before_serve_page')
+def block_googlebot(page, request, serve_args, serve_kwargs):
+    if request.META.get('HTTP_USER_AGENT') == 'GoogleBot':
+        return HttpResponse("<h1>bad googlebot no cookie</h1>")
+```
+
+  </Accordion>
+
+  <Accordion title="on_serve_page — wrap the serving chain">
+
+Called after `before_serve_page` but before `page.serve()`. Unlike `before_serve_page`, this hook lets you wrap the serve call — useful for adding response headers or logging:
+
+```python
+from wagtail import hooks
+
+@hooks.register('on_serve_page')
+def add_custom_headers(next_serve_page):
+    def wrapper(page, request, args, kwargs):
+        response = next_serve_page(page, request, args, kwargs)
+        response['X-My-Header'] = 'value'
+        return response
+    return wrapper
+```
+
+  </Accordion>
+
+  <Accordion title="construct_main_menu — modify the admin sidebar">
+
+Called just before the Wagtail admin sidebar is rendered. Modify `menu_items` in place:
+
+```python
+from wagtail import hooks
+
+@hooks.register('construct_main_menu')
+def hide_explorer_menu_item_from_frank(request, menu_items):
+    if request.user.username == 'frank':
+        menu_items[:] = [item for item in menu_items if item.name != 'explorer']
+```
+
+  </Accordion>
+
+  <Accordion title="register_admin_menu_item — add a sidebar item">
+
+Return a `MenuItem` instance to add a top-level item to the admin sidebar:
+
+```python
+from django.urls import reverse
+from wagtail import hooks
+from wagtail.admin.menu import MenuItem
+
+@hooks.register('register_admin_menu_item')
+def register_frank_menu_item():
+    return MenuItem('Frank', reverse('frank'), icon_name='folder-inverse', order=10000)
+```
+
+  </Accordion>
+
+  <Accordion title="register_rich_text_features — add editor controls">
+
+Defines new feature identifiers for the rich text editor, controlling which toolbar buttons and output elements are permitted. See the [rich text features documentation](https://docs.wagtail.org/en/stable/extending/rich_text_internals.html) for the full API.
+
+```python
+from wagtail import hooks
+
+@hooks.register('register_rich_text_features')
+def register_my_feature(features):
+    features.default_features.append('my_feature')
+```
+
+  </Accordion>
+
+  <Accordion title="before_create_page / after_create_page — page lifecycle">
+
+Run before and after a page is created through the admin. Returning an `HttpResponse` from `before_create_page` skips the rest of the view:
+
+```python
+from wagtail import hooks
+from .models import AwesomePage
+from .admin_views import create_awesome_page
+
+@hooks.register('before_create_page')
+def before_create_page(request, parent_page, page_class):
+    if page_class == AwesomePage:
+        return create_awesome_page(request, parent_page)
+```
+
+`after_create_page` fires after the page has been saved. If you set attributes on the page object here, also call `save_revision()`:
+
+```python
+@hooks.register('after_create_page')
+def set_attribute_after_page_create(request, page):
+    page.title = 'Persistent Title'
+    new_revision = page.save_revision()
+    if page.live:
+        new_revision.publish()
+```
+
+  </Accordion>
+
+  <Accordion title="before_publish_page / after_publish_page — publication lifecycle">
+
+Called when a page is published through the create or edit view. These hooks do **not** fire for bulk publish actions.
+
+```python
+from wagtail import hooks
+
+@hooks.register('before_publish_page')
+def before_publish(request, page):
+    # validate or block publication
+    pass
+
+@hooks.register('after_publish_page')
+def after_publish(request, page):
+    # notify an external service
+    pass
+```
+
+  </Accordion>
+
+  <Accordion title="before_delete_page — block deletion">
+
+Return a redirect to prevent deletion and show a message:
+
+```python
+from django.shortcuts import redirect
+from wagtail.admin import messages
+from wagtail import hooks
+from .models import AwesomePage
+
+@hooks.register('before_delete_page')
+def before_delete_page(request, page):
+    if request.method == 'POST' and page.specific_class in [AwesomePage]:
+        messages.warning(request, "Awesome pages cannot be deleted, only unpublished")
+        return redirect('wagtailadmin_pages:delete', page.pk)
+```
+
+  </Accordion>
+
+  <Accordion title="construct_wagtail_userbar — customize the editor flyout">
+
+Add or remove items from the front-end user bar:
+
+```python
+from wagtail import hooks
+from wagtail.admin.ui.components import Component
+
+class UserbarPuppyLinkItem(Component):
+    def render_html(self, parent_context):
+        return (
+            '<li><a href="https://unsplash.com/s/photos/puppies" '
+            'target="_parent" role="menuitem" class="action">Puppies!</a></li>'
+        )
+
+@hooks.register('construct_wagtail_userbar')
+def add_puppy_link_item(request, items, page):
+    items.append(UserbarPuppyLinkItem())
+```
+
+  </Accordion>
+
+  <Accordion title="construct_homepage_panels — admin dashboard panels">
+
+Add or remove panels from the Wagtail admin homepage:
+
+```python
+from django.utils.html import format_html
+from wagtail.admin.ui.components import Component
+from wagtail import hooks
+
+class WelcomePanel(Component):
+    order = 50
+
+    def render_html(self, parent_context):
+        return format_html(
+            """
+            <section class="panel summary nice-padding">
+              <h3>Welcome to the admin homepage.</h3>
+            </section>
+            """
+        )
+
+@hooks.register('construct_homepage_panels')
+def add_another_welcome_panel(request, panels):
+    panels.append(WelcomePanel())
+```
+
+  </Accordion>
+
+  <Accordion title="insert_global_admin_css / insert_editor_js — inject assets">
+
+Inject additional CSS or JavaScript into the admin:
+
+```python
+from django.utils.html import format_html
+from django.templatetags.static import static
+from wagtail import hooks
+
+@hooks.register('insert_global_admin_css')
+def global_admin_css():
+    return format_html('<link rel="stylesheet" href="{}">', static('my/wagtail/theme.css'))
+
+@hooks.register('insert_global_admin_js')
+def global_admin_js():
+    return format_html(
+        '<script src="{}"></script>',
+        "https://cdnjs.cloudflare.com/ajax/libs/three.js/r74/three.js"
+    )
+```
+
+  </Accordion>
+
+  <Accordion title="register_permissions — expose custom permissions in Groups UI">
+
+Return a `Permission` queryset to make custom permissions visible in the Groups admin panel:
+
+```python
+from django.contrib.auth.models import Permission
+from wagtail import hooks
+
+@hooks.register('register_permissions')
+def register_permissions():
+    app = 'blog'
+    model = 'extramodelset'
+    return Permission.objects.filter(
+        content_type__app_label=app,
+        codename__in=[
+            f"view_{model}", f"add_{model}",
+            f"change_{model}", f"delete_{model}",
+        ]
+    )
+```
+
+  </Accordion>
+
+  <Accordion title="register_admin_urls — add new admin views">
+
+Return a list of URL patterns to register new admin pages:
+
+```python
+from django.http import HttpResponse
+from django.urls import path
+from wagtail import hooks
+
+def admin_view(request):
+    return HttpResponse("Hello from a custom admin view!", content_type="text/plain")
+
+@hooks.register('register_admin_urls')
+def register_admin_urls():
+    return [
+        path('my-custom-view/', admin_view, name='my_custom_view'),
+    ]
+```
+
+  </Accordion>
+
+</AccordionGroup>
+
+## Writing `wagtail_hooks.py`
+
+<Steps>
+  <Step title="Create the file">
+    Place `wagtail_hooks.py` in any Django app that is in `INSTALLED_APPS`. You do not need to import it manually — Wagtail discovers it automatically.
+
+    ```
+    myapp/
+        models.py
+        wagtail_hooks.py   ← create this file
+        apps.py
+    ```
+  </Step>
+
+  <Step title="Import hooks and register">
+
+    ```python
+    # myapp/wagtail_hooks.py
+
+    from wagtail import hooks
+
+    @hooks.register('construct_main_menu')
+    def customize_menu(request, menu_items):
+        menu_items[:] = [item for item in menu_items if item.name != 'explorer']
+    ```
+  </Step>
+
+  <Step title="Restart the development server">
+    Wagtail only scans for `wagtail_hooks.py` once per process. Restart your server after creating or modifying the file.
+  </Step>
+</Steps>
+
+## Testing hooks
+
+Use `hooks.register_temporarily` to register hooks for the duration of a single test without polluting other tests. It works as both a decorator and a context manager:
+
+<CodeGroup>
+
+```python As a test decorator
+from wagtail import hooks
+
+def my_hook_function():
+    pass
+
+class MyHookTest(TestCase):
+
+    @hooks.register_temporarily('name_of_hook', my_hook_function)
+    def test_my_hook_function(self):
+        # hook is registered only for this test
+        pass
+```
+
+```python As a context manager
+from wagtail import hooks
+
+def my_hook_function():
+    pass
+
+with hooks.register_temporarily('name_of_hook', my_hook_function):
+    # hook is registered here
+    pass
+
+# hook is unregistered here
+```
+
+```python Multiple hooks at once
+from wagtail import hooks
+
+with hooks.register_temporarily([
+    ('hook_name', my_hook),
+    ('hook_name', my_other_hook),
+]):
+    # all hooks registered here
+    pass
+```
+
+</CodeGroup>

@@ -1,0 +1,369 @@
+---
+title: Page models
+description: How to define page types in Wagtail using Django models, configure editor panels, handle routing, and query the page tree.
+---
+
+Each page type in Wagtail is a Django model that inherits from `wagtail.models.Page`. Wagtail uses Django's multi-table inheritance to store all pages in a shared tree while letting each type have its own set of fields.
+
+<Note>
+  If you are new to Django models, review the [Django model syntax](https://docs.djangoproject.com/en/stable/topics/db/models/) before reading this page.
+</Note>
+
+## A complete page model example
+
+The following model represents a typical blog post and illustrates the major components you will configure on every page type.
+
+```python
+from django.db import models
+
+from modelcluster.fields import ParentalKey
+
+from wagtail.models import Page, Orderable
+from wagtail.fields import RichTextField
+from wagtail.admin.panels import FieldPanel, MultiFieldPanel, InlinePanel
+from wagtail.search import index
+
+
+class BlogPage(Page):
+
+    # Database fields
+    body = RichTextField()
+    date = models.DateField("Post date")
+    feed_image = models.ForeignKey(
+        'wagtailimages.Image',
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name='+'
+    )
+
+    # Search index configuration
+    search_fields = Page.search_fields + [
+        index.SearchField('body'),
+        index.FilterField('date'),
+    ]
+
+    # Editor panels configuration
+    content_panels = Page.content_panels + [
+        FieldPanel('date'),
+        FieldPanel('body'),
+        InlinePanel('related_links'),
+    ]
+
+    promote_panels = [
+        MultiFieldPanel(Page.promote_panels, "Common page configuration"),
+        FieldPanel('feed_image'),
+    ]
+
+    # Parent page / subpage type rules
+    parent_page_types = ['blog.BlogIndex']
+    subpage_types = []
+
+
+class BlogPageRelatedLink(Orderable):
+    page = ParentalKey(BlogPage, on_delete=models.CASCADE, related_name='related_links')
+    name = models.CharField(max_length=255)
+    url = models.URLField()
+
+    panels = [
+        FieldPanel('name'),
+        FieldPanel('url'),
+    ]
+```
+
+<Warning>
+  Never give a field the same name as the model class itself. This causes errors due to the way Django handles relations.
+</Warning>
+
+---
+
+## Database fields
+
+Each page type maps to a separate database table. You can use any Django field class, plus two Wagtail-specific ones:
+
+- `RichTextField` — WYSIWYG rich text editing
+- `StreamField` — block-based freeform content (see [StreamField](/concepts/streamfield))
+
+Wagtail also has full support for [django-taggit](https://django-taggit.readthedocs.org/) for tag fields.
+
+---
+
+## Editor panels
+
+Panels control how fields appear in the Wagtail admin editor. There are three panel groups:
+
+| Attribute | Purpose |
+|-----------|---------|
+| `content_panels` | Main content fields |
+| `promote_panels` | SEO and metadata fields |
+| `settings_panels` | Publishing settings |
+
+Each attribute takes a list of `Panel` objects.
+
+<AccordionGroup>
+  <Accordion title="Basic panels">
+    - `FieldPanel` — renders the correct widget for any field type, including a rich-text editor for `RichTextField` and an image chooser for a `ForeignKey` to an image model.
+    - `PageChooserPanel` — provides extra control over which page types can be chosen in a `ForeignKey` to a page model.
+  </Accordion>
+  <Accordion title="Structural panels">
+    - `MultiFieldPanel` — groups related fields under a heading.
+    - `InlinePanel` — embeds an inline child model (see [Inline models](#inline-models) below).
+    - `FieldRowPanel` — places fields side by side in a row.
+  </Accordion>
+</AccordionGroup>
+
+---
+
+## Search fields
+
+`search_fields` declares which fields are added to the search index.
+
+```python
+search_fields = Page.search_fields + [
+    index.SearchField('body'),   # full-text search
+    index.FilterField('date'),   # filter/facet search
+]
+```
+
+- `SearchField` — enables full-text search on a field.
+- `FilterField` — enables filtering and faceting on a field.
+
+A field can be indexed with both at the same time. The base `Page` model already indexes `title` with boost=2.
+
+---
+
+## Parent and subpage type rules
+
+Control where a page type can appear in the page tree.
+
+```python
+class BlogPage(Page):
+    # Only allow BlogPage to be created under BlogIndex
+    parent_page_types = ['blog.BlogIndex']
+
+    # Prevent any child pages from being created under BlogPage
+    subpage_types = []
+```
+
+<Tip>
+  Setting `parent_page_types = []` on a page type prevents it from being created anywhere in the editor interface.
+</Tip>
+
+Model names use the format `app_label.ModelName`. If `app_label` is omitted, the same app is assumed.
+
+---
+
+## Page descriptions
+
+Add a short hint that is shown when editors create or select a page type:
+
+```python
+class LandingPage(Page):
+    page_description = "Use this page for converting users"
+```
+
+---
+
+## Template rendering
+
+<Steps>
+  <Step title="Default template path">
+    Wagtail automatically looks for a template at `<app_label>/<model_name_snake_case>.html`. For `BlogPage` in the `blog` app this is `blog/blog_page.html`.
+  </Step>
+  <Step title="Template context">
+    The template receives a `page` variable bound to the current page instance. Extend the context by overriding `get_context`:
+
+    ```python
+    class BlogIndexPage(Page):
+        def get_context(self, request, *args, **kwargs):
+            context = super().get_context(request, *args, **kwargs)
+            context['blog_entries'] = BlogPage.objects.child_of(self).live()
+            return context
+    ```
+
+    In the template:
+
+    ```html+django
+    {{ page.title }}
+
+    {% for entry in blog_entries %}
+        {{ entry.title }}
+    {% endfor %}
+    ```
+  </Step>
+  <Step title="Custom template">
+    Override `template` on the class to use a different file:
+
+    ```python
+    class BlogPage(Page):
+        template = 'other_template.html'
+    ```
+
+    Or choose a template dynamically per request:
+
+    ```python
+    def get_template(self, request, *args, **kwargs):
+        if self.use_other_template:
+            return 'blog/other_blog_page.html'
+        return 'blog/blog_page.html'
+    ```
+  </Step>
+  <Step title="Full control via serve()">
+    Override `serve()` for complete control over the response, for example to return JSON:
+
+    ```python
+    from django.http import JsonResponse
+
+    class BlogPage(Page):
+        def serve(self, request):
+            return JsonResponse({
+                'title': self.title,
+                'body': self.body,
+                'date': self.date,
+                'feed_image': self.feed_image.get_rendition('width-300').url,
+            })
+    ```
+  </Step>
+</Steps>
+
+---
+
+## Page URLs
+
+Use the `{% pageurl %}` or `{% fullpageurl %}` template tags to generate page URLs. For low-level URL construction, the `Page` model exposes:
+
+- `get_url(request)` — returns a local URL if on the same site, or a full URL otherwise.
+- `get_full_url(request)` — always returns an absolute URL including protocol and domain.
+- `get_url_parts(request)` — override to define custom URL routing; must return `(site_id, root_url, page_path)`.
+
+```python
+def get_url_parts(self, *args, **kwargs):
+    # Always pass args/kwargs through for forward compatibility
+    return super().get_url_parts(*args, **kwargs)
+```
+
+---
+
+## Inline models
+
+Inline models let you attach repeated child objects (such as related links) to a page. Their data is versioned together with the page.
+
+```python
+from django.db import models
+from modelcluster.fields import ParentalKey
+from wagtail.models import Orderable
+
+class BlogPageRelatedLink(Orderable):
+    page = ParentalKey(BlogPage, on_delete=models.CASCADE, related_name='related_links')
+    name = models.CharField(max_length=255)
+    url = models.URLField()
+
+    panels = [
+        FieldPanel('name'),
+        FieldPanel('url'),
+    ]
+```
+
+Add the inline to the page's panels with `InlinePanel`. The first argument must match the `related_name` on the `ParentalKey`:
+
+```python
+content_panels = [
+    InlinePanel('related_links'),
+]
+```
+
+<Note>
+  `ParentalKey` is provided by [django-modelcluster](https://github.com/wagtail/django-modelcluster). Import it from `modelcluster.fields`, not from Django.
+</Note>
+
+To reuse the same inline across multiple page types, extract the common fields into an abstract model:
+
+```python
+class RelatedLink(models.Model):
+    name = models.CharField(max_length=255)
+    url = models.URLField()
+    panels = [
+        FieldPanel('name'),
+        FieldPanel('url'),
+    ]
+    class Meta:
+        abstract = True
+
+class BlogPageRelatedLink(Orderable, RelatedLink):
+    page = ParentalKey(BlogPage, on_delete=models.CASCADE, related_name='related_links')
+```
+
+---
+
+## Querying pages
+
+Wagtail uses Django's multi-table inheritance. Pages exist as both a base `Page` instance and a type-specific instance.
+
+<CodeGroup>
+
+```python All pages
+from wagtail.models import Page
+
+Page.objects.all()
+# [<Page: Homepage>, <Page: About us>, <Page: Blog>, ...]
+```
+
+```python Specific page type
+BlogPage.objects.all()
+# [<BlogPage: A Blog post>, <BlogPage: Another Blog post>]
+```
+
+```python Convert base to specific
+page = Page.objects.get(title="A Blog post")
+page.specific  # <BlogPage: A Blog post>
+```
+
+```python Live child pages
+BlogPage.objects.child_of(index_page).live()
+```
+
+</CodeGroup>
+
+<Warning>
+  `Page`-derived models cannot use Django's `Meta.ordering` attribute. Apply ordering explicitly on the queryset instead:
+
+  ```python
+  news_items = NewsItemPage.objects.live().order_by('-publication_date')
+  ```
+</Warning>
+
+### Custom managers
+
+Custom managers must inherit from `wagtail.models.PageManager`:
+
+```python
+from wagtail.models import Page, PageManager, PageQuerySet
+
+class EventPageQuerySet(PageQuerySet):
+    def future(self):
+        from django.utils import timezone
+        today = timezone.localtime(timezone.now()).date()
+        return self.filter(start_date__gte=today)
+
+EventPageManager = PageManager.from_queryset(EventPageQuerySet)
+
+class EventPage(Page):
+    start_date = models.DateField()
+    objects = EventPageManager()
+```
+
+---
+
+## Tips
+
+### Friendly model names
+
+Override `Meta.verbose_name` to control how the type is displayed in the admin:
+
+```python
+class HomePage(Page):
+    class Meta:
+        verbose_name = "homepage"
+```
+
+Without this, `HomePage` appears as "Home Page" in the type picker.

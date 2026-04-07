@@ -1,0 +1,362 @@
+---
+title: Headless CMS usage
+description: Using Wagtail as a headless backend — REST API setup, page serializers, headless preview, GraphQL with wagtail-grapple, and known limitations.
+---
+
+Wagtail works well as a headless CMS, but several features require workarounds or have known limitations. This page uses ✅, ⚠️, and 🛑 to indicate support level for each topic.
+
+## API options
+
+<CardGroup cols={2}>
+  <Card title="✅ REST API" icon="globe">
+    Built into Wagtail. Uses Django REST Framework (already a Wagtail dependency). The recommended default for most projects.
+  </Card>
+  <Card title="✅ GraphQL" icon="code">
+    Supported via third-party libraries. Not built into Wagtail core.
+  </Card>
+</CardGroup>
+
+### REST API tradeoffs
+
+**Upsides**
+- Standard HTTP verbs (GET, POST, PUT)
+- Stateless; each request is independent
+- Cacheable out of the box
+- Native Wagtail feature — no extra dependencies
+- Testable with `curl` or a browser
+
+**Downsides**
+- Multiple round-trips may be needed for related data
+- Fixed data structures that can be rigid to change
+- Responses may include fields you don't need
+
+### GraphQL tradeoffs
+
+**Upsides**
+- Precise queries — fetch exactly the fields you need
+- Fewer requests for deeply nested data
+- Good analytics and performance monitoring tooling
+
+**Downsides**
+- Not built into Wagtail; requires a library
+- Additional security considerations (query depth attacks, etc.)
+- Smaller ecosystem than REST
+- Fewer available developers
+
+**Compatible GraphQL libraries**
+- [wagtail-grapple](https://github.com/torchbox/wagtail-grapple) by Torchbox
+- [strawberry-wagtail](https://github.com/patrick91/strawberry-wagtail) by Patrick Arminio
+
+## Setting up the REST API
+
+<Steps>
+  <Step title="Add the app to INSTALLED_APPS">
+    ```python
+    # settings.py
+
+    INSTALLED_APPS = [
+        # ...
+        'wagtail.api.v2',
+        # Optionally add 'rest_framework' to enable the browsable API
+        # 'rest_framework',
+    ]
+    ```
+  </Step>
+
+  <Step title="Create the router and register endpoints">
+    ```python
+    # api.py
+
+    from wagtail.api.v2.views import PagesAPIViewSet
+    from wagtail.api.v2.router import WagtailAPIRouter
+    from wagtail.images.api.v2.views import ImagesAPIViewSet
+    from wagtail.documents.api.v2.views import DocumentsAPIViewSet
+
+    # "wagtailapi" is the URL namespace
+    api_router = WagtailAPIRouter('wagtailapi')
+
+    api_router.register_endpoint('pages', PagesAPIViewSet)
+    api_router.register_endpoint('images', ImagesAPIViewSet)
+    api_router.register_endpoint('documents', DocumentsAPIViewSet)
+    ```
+  </Step>
+
+  <Step title="Hook the router into your URL config">
+    ```python
+    # urls.py
+
+    from .api import api_router
+
+    urlpatterns = [
+        # ...
+        path('api/v2/', api_router.urls),
+        # The api_router line must appear above the Wagtail page-serving route:
+        re_path(r'^', include(wagtail_urls)),
+    ]
+    ```
+
+    With this configuration, pages are available at `/api/v2/pages/`, images at `/api/v2/images/`, and documents at `/api/v2/documents/`.
+  </Step>
+</Steps>
+
+## Page serializers
+
+### Exposing custom fields
+
+Add an `api_fields` list to your page model to control which fields are included in API responses:
+
+```python
+# blog/models.py
+
+from wagtail.api import APIField
+from wagtail.models import Page
+
+class BlogPageAuthor(Orderable):
+    page = models.ForeignKey('blog.BlogPage', on_delete=models.CASCADE, related_name='authors')
+    name = models.CharField(max_length=255)
+
+    api_fields = [
+        APIField('name'),
+    ]
+
+
+class BlogPage(Page):
+    published_date = models.DateTimeField()
+    body = RichTextField()
+    feed_image = models.ForeignKey('wagtailimages.Image', on_delete=models.SET_NULL, null=True)
+    private_field = models.CharField(max_length=255)  # not in api_fields → not exposed
+
+    api_fields = [
+        APIField('published_date'),
+        APIField('body'),
+        APIField('feed_image'),
+        APIField('authors'),  # nests the BlogPageAuthor objects
+    ]
+```
+
+<Note>
+Custom fields only appear in the API when the consumer filters by page type using `?type=blog.BlogPage`. The base `/api/v2/pages/` endpoint only returns the default set of fields.
+</Note>
+
+### Custom serializers
+
+Override the field serializer using the `serializer` keyword argument:
+
+```python
+from rest_framework.fields import DateField
+
+class BlogPage(Page):
+    api_fields = [
+        # Render the date as "Thursday 06 April 2017"
+        APIField('published_date', serializer=DateField(format='%A %d %B %Y')),
+    ]
+```
+
+### Customizing the viewset
+
+Subclass any of the built-in viewset classes to change the renderer, filter the queryset, or control which fields appear in nested contexts:
+
+```python
+from rest_framework.renderers import JSONRenderer
+from wagtail.api.v2.views import PagesAPIViewSet
+from wagtail.api.v2.router import WagtailAPIRouter
+
+class CustomPagesAPIViewSet(PagesAPIViewSet):
+    renderer_classes = [JSONRenderer]
+    name = "pages"
+
+api_router = WagtailAPIRouter('wagtailapi')
+api_router.register_endpoint("pages", CustomPagesAPIViewSet)
+```
+
+To expose `seo_title` in nested views (e.g. when a page appears as a related field on another object):
+
+```python
+class CustomFieldsAPIViewSet(PagesAPIViewSet):
+    nested_default_fields = PagesAPIViewSet.nested_default_fields + ["seo_title"]
+    name = "pages"
+```
+
+## Functionality support
+
+### ⚠️ Page preview
+
+There is no built-in way to request a draft page revision through the public API. The recommended solution is [wagtail-headless-preview](https://github.com/torchbox/wagtail-headless-preview), a mature third-party package.
+
+### ✅ User bar (headless)
+
+In a cross-domain headless setup, the user bar must be loaded by the frontend to enable the accessibility checker, live preview scroll restoration, and content metrics. Create a Django view that renders the user bar and exposes it over HTTP:
+
+```python
+# views.py
+
+from django.views.generic import TemplateView
+from wagtail.admin.userbar import Userbar
+
+
+class UserbarView(TemplateView):
+    template_name = Userbar.template_name
+    http_method_names = ["get"]
+
+    def dispatch(self, request, *args, **kwargs):
+        response = super().dispatch(request, *args, **kwargs)
+        response["Access-Control-Allow-Origin"] = "https://my.headless.site"
+        return response
+
+    def get_context_data(self, **kwargs):
+        return Userbar(object=None, position="bottom-right").get_context_data(
+            super().get_context_data(request=self.request, **kwargs)
+        )
+```
+
+```python
+# urls.py
+
+from .views import UserbarView
+
+urlpatterns = [
+    # ...
+    path("userbar/", UserbarView.as_view(), name="wagtail_userbar"),
+]
+```
+
+Load the user bar in your frontend. The following is a React component for a Next.js app:
+
+```tsx
+'use client';
+
+import Script from 'next/script';
+import { useEffect, useRef } from 'react';
+
+export default function Userbar({ hidden = false }: { hidden?: boolean }) {
+  const userbarRef = useRef<HTMLDivElement>(null);
+  const apiHost = process.env.NEXT_PUBLIC_WAGTAIL_API_HOST as string;
+
+  useEffect(() => {
+    fetch(`${apiHost}/userbar/`)
+      .then((res) => res.text())
+      .then((userbar) => {
+        if (
+          !userbarRef.current ||
+          userbarRef.current.querySelector('wagtail-userbar')
+        )
+          return;
+        userbarRef.current.innerHTML = userbar;
+      });
+  }, [apiHost]);
+
+  return (
+    <>
+      <div hidden={hidden} ref={userbarRef} />
+      {/* The userbar template includes script tags, but browsers won't
+          execute scripts injected via innerHTML. Load them explicitly. */}
+      <Script src={`${apiHost}/static/wagtailadmin/js/vendor.js`} />
+      <Script src={`${apiHost}/static/wagtailadmin/js/userbar.js`} />
+    </>
+  );
+}
+```
+
+### ✅ Accessibility checker
+
+To use the accessibility checker in a cross-domain headless setup, override `AccessibilityItem` to set `allowedOrigins` for Axe's cross-frame communication:
+
+```python
+from wagtail.admin.utils import get_admin_base_url
+from wagtail.admin.userbar import AccessibilityItem
+from wagtail import hooks
+
+
+class HeadlessAccessibilityItem(AccessibilityItem):
+    def get_axe_spec(self, request):
+        spec = super().get_axe_spec(request)
+        spec["allowedOrigins"] = [
+            "https://my.headless.site"
+            if self.in_editor
+            else get_admin_base_url()
+        ]
+        return spec
+
+
+@hooks.register("construct_wagtail_userbar")
+def replace_userbar_accessibility_item(request, items, page):
+    items[:] = [
+        HeadlessAccessibilityItem(in_editor=item.in_editor)
+        if isinstance(item, AccessibilityItem)
+        else item
+        for item in items
+    ]
+```
+
+### ⚠️ Images
+
+The API does not expose dynamic image resizing directly. Two approaches are available:
+
+1. **`ImageRenditionField`** — Add a pre-defined rendition to your page's `api_fields`. This is the recommended approach for most cases.
+2. **Dynamic image serve view** — Allows any size, but requires a signed URL. See [using images outside of templates](https://docs.wagtail.org/en/stable/advanced_topics/images/renditions.html) for details.
+
+### ⚠️ Rich text
+
+Wagtail stores rich text in an internal HTML-like format with custom elements for page links and image embeds. The built-in API returns this raw format. You have two options:
+
+<Tabs>
+  <Tab title="Backend rendering">
+    Implement a custom serializer that calls `expand_db_html()` to produce standard HTML before it is returned by the API. This is the simpler approach, but it ties your URL structure to Wagtail's page tree.
+
+    ```python
+    from wagtail.rich_text import expand_db_html
+    from rest_framework.fields import CharField
+
+    class RichTextSerializer(CharField):
+        def to_representation(self, value):
+            return expand_db_html(value)
+    ```
+  </Tab>
+  <Tab title="Frontend rendering">
+    Parse the raw rich text on the frontend and convert Wagtail's custom tags yourself. This approach gives maximum flexibility but requires a custom parser in your frontend framework.
+  </Tab>
+</Tabs>
+
+[wagtail-grapple](https://github.com/GrappleGQL/wagtail-grapple) pre-renders rich text HTML automatically when using the GraphQL path.
+
+### ⚠️ URL routing
+
+In headless Wagtail, URL patterns are typically managed by the frontend framework (Next.js, Gatsby, etc.), not Wagtail. The **View Live** links in the admin may point to the wrong URL unless the frontend routes exactly mirror the Wagtail page tree structure.
+
+The recommended approach is to keep Wagtail's default slug-based routing rather than creating custom routes, as custom routes require frequent maintenance as the page tree changes.
+
+### 🛑 Multi-site support
+
+In a headless setup, the domain that end users visit (e.g. `www.example.com`) and the domain Wagtail runs on (e.g. `api.example.com`) are different. Wagtail's API checks the `Host` header to identify the site, so your Wagtail **Site** record must be set to `api.example.com`. However, URLs generated by Wagtail need to point to `www.example.com`.
+
+This mismatch is a known limitation with no fully automated solution. The current recommendation is to configure the site record to the public-facing domain and handle URL generation carefully.
+
+### 🛑 Form submissions
+
+There is no official API endpoint for submitting data to Wagtail form pages from a headless frontend.
+
+### 🛑 Password-protected pages
+
+Password-protected pages are excluded from all API queries. There is currently no way to view them from a headless frontend.
+
+## Frontend framework support
+
+| Framework | Support | Notes |
+|---|---|---|
+| Next.js | ⚠️ | No dedicated plugin. See [nextjs-loves-wagtail](https://github.com/wagtail/nextjs-loves-wagtail) for a guide. |
+| Nuxt.js | ⚠️ | Used in production on high-profile sites (e.g. NASA JPL). No specific plugin. |
+| Gatsby | ⚠️ | `gatsby-source-wagtail` available, but requires the `wagtail-grapple` GraphQL library. |
+
+## Hosting platforms
+
+| Platform | Support | Notes |
+|---|---|---|
+| Netlify | ✅ | [wagtail-netlify](https://github.com/tomdyson/wagtail-netlify) plugin triggers builds on page publish. |
+| Vercel | ⚠️ | No dedicated plugin, but works without one. |
+
+## Additional resources
+
+- [Official Wagtail API v2 configuration guide](https://docs.wagtail.org/en/stable/advanced_topics/api/v2/configuration.html)
+- [wagtail-headless-preview](https://github.com/torchbox/wagtail-headless-preview) — preview support for headless setups
+- [wagtail-grapple](https://github.com/torchbox/wagtail-grapple) — GraphQL for Wagtail
+- [Open headless issues on GitHub](https://github.com/wagtail/wagtail/issues?q=is%3Aopen+is%3Aissue+label%3AHeadless)

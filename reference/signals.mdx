@@ -1,0 +1,511 @@
+---
+title: "Signals reference"
+description: "Reference for all Wagtail Django signals. Use signals to react to page lifecycle events, workflow state changes, and translation actions from anywhere in your codebase."
+---
+
+Wagtail emits Django signals at key points in the page and content lifecycle. Unlike hooks, signals fire regardless of which code path triggered the action, making them a better choice for side effects that should always happen — such as cache invalidation, external notifications, or audit logging.
+
+Import signals from `wagtail.signals`:
+
+```python
+from wagtail.signals import page_published, page_unpublished, page_slug_changed
+```
+
+Connect a receiver using `.connect()`:
+
+```python
+def my_receiver(sender, **kwargs):
+    pass
+
+page_published.connect(my_receiver)
+```
+
+To receive signals only for a specific page model, pass `sender`:
+
+```python
+from wagtail.signals import page_published
+from mysite.models import BlogPostPage
+
+def on_blog_published(sender, **kwargs):
+    pass
+
+page_published.connect(on_blog_published, sender=BlogPostPage)
+```
+
+<Tip>
+Use `wagtail.models.get_page_models()` to get a list of all registered page model classes if you need to connect a receiver to every page type.
+</Tip>
+
+---
+
+## Page signals
+
+### `page_published`
+
+Emitted from a `Revision` when a page revision is set to `published`.
+
+<AccordionGroup>
+  <Accordion title="Signal arguments">
+    <ResponseField name="sender" type="type">
+      The page model class.
+    </ResponseField>
+    <ResponseField name="instance" type="Page">
+      The specific page instance that was published.
+    </ResponseField>
+    <ResponseField name="revision" type="Revision">
+      The `Revision` object that was published.
+    </ResponseField>
+    <ResponseField name="kwargs" type="dict">
+      Any additional arguments passed to `page_published.send()`.
+    </ResponseField>
+  </Accordion>
+  <Accordion title="Example">
+    ```python
+    from wagtail.signals import page_published
+    import requests
+
+    def send_to_slack(sender, **kwargs):
+        instance = kwargs['instance']
+        url = 'https://hooks.slack.com/services/T00000000/B00000000/XXXXXXXXXXXXXXXXXXXXXXXX'
+        payload = {
+            "text": f"{instance.title} was published by {instance.owner.username}",
+            "channel": "#publish-notifications",
+            "username": "wagtail-bot",
+        }
+        requests.post(url, json=payload)
+
+    page_published.connect(send_to_slack)
+    ```
+  </Accordion>
+  <Accordion title="Receiving for a specific page type">
+    ```python
+    from wagtail.signals import page_published
+    from mysite.models import BlogPostPage
+
+    def on_blog_post_published(sender, **kwargs):
+        instance = kwargs['instance']
+        # Invalidate the blog listing cache
+        cache.delete('blog_listing')
+
+    page_published.connect(on_blog_post_published, sender=BlogPostPage)
+    ```
+  </Accordion>
+</AccordionGroup>
+
+---
+
+### `page_unpublished`
+
+Emitted from a `Page` when it is unpublished.
+
+<AccordionGroup>
+  <Accordion title="Signal arguments">
+    <ResponseField name="sender" type="type">
+      The page model class.
+    </ResponseField>
+    <ResponseField name="instance" type="Page">
+      The specific page instance that was unpublished.
+    </ResponseField>
+    <ResponseField name="kwargs" type="dict">
+      Any additional arguments passed to `page_unpublished.send()`.
+    </ResponseField>
+  </Accordion>
+  <Accordion title="Example">
+    ```python
+    from wagtail.signals import page_unpublished
+
+    def on_page_unpublished(sender, **kwargs):
+        instance = kwargs['instance']
+        # Remove page from CDN cache
+        purge_from_cdn(instance.full_url)
+
+    page_unpublished.connect(on_page_unpublished)
+    ```
+  </Accordion>
+</AccordionGroup>
+
+---
+
+### `pre_page_move` and `post_page_move`
+
+Emitted immediately before (`pre_page_move`) and after (`post_page_move`) a page is moved in the tree.
+
+Use `pre_page_move` when you need the page's values **before** database changes are applied (e.g. to capture the old URL). Use `post_page_move` when you need the values **after** the move is complete (e.g. to generate the new URL).
+
+<AccordionGroup>
+  <Accordion title="Signal arguments (both signals)">
+    <ResponseField name="sender" type="type">
+      The page model class.
+    </ResponseField>
+    <ResponseField name="instance" type="Page">
+      The specific page instance being moved.
+    </ResponseField>
+    <ResponseField name="parent_page_before" type="Page">
+      The parent page of `instance` before the move.
+    </ResponseField>
+    <ResponseField name="parent_page_after" type="Page">
+      The parent page of `instance` after the move.
+    </ResponseField>
+    <ResponseField name="url_path_before" type="str">
+      The value of `instance.url_path` before the move.
+    </ResponseField>
+    <ResponseField name="url_path_after" type="str">
+      The value of `instance.url_path` after the move.
+    </ResponseField>
+    <ResponseField name="kwargs" type="dict">
+      Any additional arguments passed to `.send()`.
+    </ResponseField>
+  </Accordion>
+  <Accordion title="Distinguishing a move from a reorder">
+    Compare `url_path_before` and `url_path_after`. If they are equal, the page was reordered within the same parent (URLs unchanged). If they differ, the page moved to a new section (URLs changed).
+
+    ```python
+    from wagtail.signals import pre_page_move
+
+    def clear_old_url_from_cache(sender, **kwargs):
+        if kwargs['url_path_before'] == kwargs['url_path_after']:
+            return  # reorder only, no URL change
+        # URL changed — purge old URLs from cache
+        purge_page_from_cache(kwargs['instance'])
+
+    pre_page_move.connect(clear_old_url_from_cache)
+    ```
+  </Accordion>
+</AccordionGroup>
+
+---
+
+### `page_slug_changed`
+
+Emitted from a `Page` when a change to its slug is published.
+
+<AccordionGroup>
+  <Accordion title="Signal arguments">
+    <ResponseField name="sender" type="type">
+      The page model class.
+    </ResponseField>
+    <ResponseField name="instance" type="Page">
+      The updated and saved page instance (with the new slug).
+    </ResponseField>
+    <ResponseField name="instance_before" type="Page">
+      A copy of the page instance from before the slug change was saved.
+    </ResponseField>
+  </Accordion>
+  <Accordion title="Example">
+    ```python
+    from wagtail.signals import page_slug_changed
+
+    def on_slug_changed(sender, **kwargs):
+        old_page = kwargs['instance_before']
+        new_page = kwargs['instance']
+        create_redirect(old_url=old_page.full_url, new_url=new_page.full_url)
+
+    page_slug_changed.connect(on_slug_changed)
+    ```
+  </Accordion>
+</AccordionGroup>
+
+---
+
+### `init_new_page`
+
+Emitted from a `CreateView` when a new page is initialized in the admin — that is, when a user navigates to the form to create a new page, before any data is submitted.
+
+Use this signal to pre-populate fields with default values that are not static enough to set as model defaults.
+
+<AccordionGroup>
+  <Accordion title="Signal arguments">
+    <ResponseField name="sender" type="CreateView">
+      The `CreateView` class.
+    </ResponseField>
+    <ResponseField name="page" type="Page">
+      The new page instance (not yet saved).
+    </ResponseField>
+    <ResponseField name="parent_page" type="Page">
+      The parent page under which the new page will be created.
+    </ResponseField>
+  </Accordion>
+  <Accordion title="Example">
+    ```python
+    from wagtail.signals import init_new_page
+
+    def prepopulate_page(sender, page, parent, **kwargs):
+        if parent:
+            page.title = f"{parent.title}: New Page"
+
+    init_new_page.connect(prepopulate_page)
+    ```
+  </Accordion>
+</AccordionGroup>
+
+---
+
+## Workflow signals
+
+Workflow signals are emitted from `WorkflowState` objects.
+
+### `workflow_submitted`
+
+Emitted when a page is submitted to a workflow.
+
+<AccordionGroup>
+  <Accordion title="Signal arguments">
+    <ResponseField name="sender" type="WorkflowState">
+      The `WorkflowState` class.
+    </ResponseField>
+    <ResponseField name="instance" type="WorkflowState">
+      The specific `WorkflowState` instance.
+    </ResponseField>
+    <ResponseField name="user" type="User">
+      The user who submitted the workflow.
+    </ResponseField>
+    <ResponseField name="kwargs" type="dict">
+      Any additional arguments passed to `.send()`.
+    </ResponseField>
+  </Accordion>
+</AccordionGroup>
+
+---
+
+### `workflow_rejected`
+
+Emitted when a page is rejected from a workflow.
+
+<AccordionGroup>
+  <Accordion title="Signal arguments">
+    <ResponseField name="sender" type="WorkflowState">
+      The `WorkflowState` class.
+    </ResponseField>
+    <ResponseField name="instance" type="WorkflowState">
+      The specific `WorkflowState` instance.
+    </ResponseField>
+    <ResponseField name="user" type="User">
+      The user who rejected the workflow.
+    </ResponseField>
+  </Accordion>
+</AccordionGroup>
+
+---
+
+### `workflow_approved`
+
+Emitted when a page's workflow completes successfully (all tasks approved).
+
+<AccordionGroup>
+  <Accordion title="Signal arguments">
+    <ResponseField name="sender" type="WorkflowState">
+      The `WorkflowState` class.
+    </ResponseField>
+    <ResponseField name="instance" type="WorkflowState">
+      The specific `WorkflowState` instance.
+    </ResponseField>
+    <ResponseField name="user" type="User">
+      The user who approved the final task.
+    </ResponseField>
+  </Accordion>
+</AccordionGroup>
+
+---
+
+### `workflow_cancelled`
+
+Emitted when a page's workflow is canceled.
+
+<AccordionGroup>
+  <Accordion title="Signal arguments">
+    <ResponseField name="sender" type="WorkflowState">
+      The `WorkflowState` class.
+    </ResponseField>
+    <ResponseField name="instance" type="WorkflowState">
+      The specific `WorkflowState` instance.
+    </ResponseField>
+    <ResponseField name="user" type="User">
+      The user who canceled the workflow.
+    </ResponseField>
+  </Accordion>
+</AccordionGroup>
+
+---
+
+## Task signals
+
+Task signals are emitted from `TaskState` objects for individual tasks within a workflow.
+
+### `task_submitted`
+
+Emitted when a page is submitted to a task.
+
+<AccordionGroup>
+  <Accordion title="Signal arguments">
+    <ResponseField name="sender" type="TaskState">
+      The `TaskState` class.
+    </ResponseField>
+    <ResponseField name="instance" type="TaskState">
+      The specific `TaskState` instance.
+    </ResponseField>
+    <ResponseField name="user" type="User">
+      The user who submitted the page to the task.
+    </ResponseField>
+  </Accordion>
+</AccordionGroup>
+
+---
+
+### `task_rejected`
+
+Emitted when a page is rejected from a task.
+
+<AccordionGroup>
+  <Accordion title="Signal arguments">
+    <ResponseField name="sender" type="TaskState">
+      The `TaskState` class.
+    </ResponseField>
+    <ResponseField name="instance" type="TaskState">
+      The specific `TaskState` instance.
+    </ResponseField>
+    <ResponseField name="user" type="User">
+      The user who rejected the task.
+    </ResponseField>
+  </Accordion>
+</AccordionGroup>
+
+---
+
+### `task_approved`
+
+Emitted when a task is approved.
+
+<AccordionGroup>
+  <Accordion title="Signal arguments">
+    <ResponseField name="sender" type="TaskState">
+      The `TaskState` class.
+    </ResponseField>
+    <ResponseField name="instance" type="TaskState">
+      The specific `TaskState` instance.
+    </ResponseField>
+    <ResponseField name="user" type="User">
+      The user who approved the task.
+    </ResponseField>
+  </Accordion>
+</AccordionGroup>
+
+---
+
+### `task_cancelled`
+
+Emitted when a task is canceled.
+
+<AccordionGroup>
+  <Accordion title="Signal arguments">
+    <ResponseField name="sender" type="TaskState">
+      The `TaskState` class.
+    </ResponseField>
+    <ResponseField name="instance" type="TaskState">
+      The specific `TaskState` instance.
+    </ResponseField>
+    <ResponseField name="user" type="User">
+      The user who canceled the task.
+    </ResponseField>
+  </Accordion>
+</AccordionGroup>
+
+---
+
+## Translation signals
+
+### `copy_for_translation_done`
+
+Emitted from `CopyForTranslationAction` or `CopyPageForTranslationAction` when a translatable model or page is copied to a new locale.
+
+A translatable model is any model implementing `TranslatableMixin`.
+
+<AccordionGroup>
+  <Accordion title="Signal arguments">
+    <ResponseField name="sender" type="CopyForTranslationAction | CopyPageForTranslationAction">
+      The action class that triggered the copy.
+    </ResponseField>
+    <ResponseField name="source_obj" type="Model">
+      The source object (in the original locale).
+    </ResponseField>
+    <ResponseField name="target_obj" type="Model">
+      The copy of the source object in the new locale.
+    </ResponseField>
+  </Accordion>
+  <Accordion title="Example">
+    ```python
+    from wagtail.signals import copy_for_translation_done
+
+    def on_translation_done(sender, source_obj, target_obj, **kwargs):
+        print(f"Translated {source_obj} -> {target_obj} ({target_obj.locale})")
+
+    copy_for_translation_done.connect(on_translation_done)
+    ```
+  </Accordion>
+</AccordionGroup>
+
+---
+
+## Generic object signals
+
+These signals are available from `wagtail.signals` for any model that uses Wagtail's draft/publish system (not just pages). They complement the page-specific signals above.
+
+### `published`
+
+Emitted when any object with a draft state is published, including non-page models that use `DraftStateMixin`.
+
+```python
+from wagtail.signals import published
+
+def on_object_published(sender, instance, revision, **kwargs):
+    # instance is the published object
+    pass
+
+published.connect(on_object_published)
+```
+
+**Arguments:** `instance` (the published object), `revision` (the `Revision` object that was published).
+
+---
+
+### `unpublished`
+
+Emitted when any object with a draft state is unpublished.
+
+```python
+from wagtail.signals import unpublished
+
+def on_object_unpublished(sender, instance, **kwargs):
+    pass
+
+unpublished.connect(on_object_unpublished)
+```
+
+**Arguments:** `instance` (the unpublished object).
+
+---
+
+## Connecting signals in Django apps
+
+Register your signal receivers in your app's `AppConfig.ready()` method to ensure they are connected when Django starts:
+
+```python
+# myapp/apps.py
+from django.apps import AppConfig
+
+class MyAppConfig(AppConfig):
+    name = 'myapp'
+
+    def ready(self):
+        import myapp.signal_handlers  # noqa: F401
+```
+
+```python
+# myapp/signal_handlers.py
+from wagtail.signals import page_published
+
+def on_page_published(sender, **kwargs):
+    instance = kwargs['instance']
+    # do something ...
+
+page_published.connect(on_page_published)
+```

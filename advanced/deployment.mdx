@@ -1,0 +1,410 @@
+---
+title: "Deployment"
+description: "Production settings checklist, deploying to Fly.io with Backblaze B2 media storage, WhiteNoise for static files, PostgreSQL, and running management commands in production."
+---
+
+Wagtail is a Django application, so the standard Django deployment checklist applies. This page covers the Wagtail-specific considerations and walks through a concrete deployment to Fly.io with Backblaze B2 for media storage.
+
+---
+
+## Production settings checklist
+
+<AccordionGroup>
+  <Accordion title="DEBUG and SECRET_KEY">
+    ```python
+    DEBUG = False
+    SECRET_KEY = os.environ["SECRET_KEY"]
+    ```
+
+    Never hard-code `SECRET_KEY` in source code. Load it from an environment variable or secrets manager.
+  </Accordion>
+
+  <Accordion title="ALLOWED_HOSTS and CSRF">
+    ```python
+    ALLOWED_HOSTS = os.getenv("DJANGO_ALLOWED_HOSTS", "*").split(",")
+    CSRF_TRUSTED_ORIGINS = os.getenv("DJANGO_CSRF_TRUSTED_ORIGINS", "").split(",")
+    ```
+
+    Set `DJANGO_ALLOWED_HOSTS` to your domain(s) and `DJANGO_CSRF_TRUSTED_ORIGINS` to the full HTTPS URL(s).
+  </Accordion>
+
+  <Accordion title="HTTPS enforcement">
+    ```python
+    SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+    SECURE_SSL_REDIRECT = True
+    ```
+
+    `SECURE_PROXY_SSL_HEADER` tells Django to trust the `X-Forwarded-Proto` header set by your reverse proxy (Fly.io, Heroku, nginx, etc.).
+  </Accordion>
+
+  <Accordion title="Database">
+    PostgreSQL is recommended for production. Use `dj-database-url` to configure the connection from a `DATABASE_URL` environment variable:
+
+    ```python
+    import dj_database_url
+
+    DATABASES = {
+        "default": dj_database_url.config(
+            conn_max_age=600,
+            conn_health_checks=True,
+        )
+    }
+    ```
+  </Accordion>
+
+  <Accordion title="Static files with WhiteNoise">
+    [WhiteNoise](https://whitenoise.readthedocs.io/) serves compressed, cache-busted static files from the WSGI process — no separate static file server required:
+
+    ```python
+    MIDDLEWARE.append("whitenoise.middleware.WhiteNoiseMiddleware")
+    STORAGES["staticfiles"]["BACKEND"] = (
+        "whitenoise.storage.CompressedManifestStaticFilesStorage"
+    )
+    ```
+  </Accordion>
+
+  <Accordion title="Media files with S3-compatible storage">
+    Use `django-storages` with any S3-compatible backend (AWS S3, Backblaze B2, etc.):
+
+    ```python
+    if "AWS_STORAGE_BUCKET_NAME" in os.environ:
+        AWS_STORAGE_BUCKET_NAME = os.getenv("AWS_STORAGE_BUCKET_NAME")
+        AWS_S3_REGION_NAME = os.getenv("AWS_S3_REGION_NAME")
+        AWS_S3_ENDPOINT_URL = os.getenv("AWS_S3_ENDPOINT_URL")
+        AWS_S3_ACCESS_KEY_ID = os.getenv("AWS_S3_ACCESS_KEY_ID")
+        AWS_S3_SECRET_ACCESS_KEY = os.getenv("AWS_S3_SECRET_ACCESS_KEY")
+
+        INSTALLED_APPS.append("storages")
+
+        STORAGES["default"]["BACKEND"] = "storages.backends.s3boto3.S3Boto3Storage"
+
+        AWS_S3_OBJECT_PARAMETERS = {
+            'CacheControl': 'max-age=86400',
+        }
+    ```
+  </Accordion>
+
+  <Accordion title="Logging">
+    ```python
+    LOGGING = {
+        "version": 1,
+        "disable_existing_loggers": False,
+        "handlers": {
+            "console": {
+                "class": "logging.StreamHandler",
+            },
+        },
+        "loggers": {
+            "django": {
+                "handlers": ["console"],
+                "level": os.getenv("DJANGO_LOG_LEVEL", "INFO"),
+            },
+        },
+    }
+    ```
+  </Accordion>
+
+  <Accordion title="Wagtail redirects file storage">
+    ```python
+    WAGTAIL_REDIRECTS_FILE_STORAGE = "cache"
+    ```
+
+    Stores the redirects lookup table in the cache backend rather than on disk — recommended when deploying to ephemeral containers.
+  </Accordion>
+</AccordionGroup>
+
+---
+
+## Full production settings example
+
+The snippet below is taken directly from the Fly.io deployment guide in the Wagtail docs:
+
+```python
+# mysite/settings/production.py
+
+import os
+import dj_database_url
+
+from .base import *
+
+DEBUG = False
+
+DATABASES = {
+    "default": dj_database_url.config(
+        conn_max_age=600,
+        conn_health_checks=True,
+    )
+}
+
+SECRET_KEY = os.environ["SECRET_KEY"]
+
+SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+SECURE_SSL_REDIRECT = True
+
+ALLOWED_HOSTS = os.getenv("DJANGO_ALLOWED_HOSTS", "*").split(",")
+CSRF_TRUSTED_ORIGINS = os.getenv("DJANGO_CSRF_TRUSTED_ORIGINS", "").split(",")
+
+EMAIL_BACKEND = "django.core.mail.backends.console.EmailBackend"
+
+MIDDLEWARE.append("whitenoise.middleware.WhiteNoiseMiddleware")
+STORAGES["staticfiles"]["BACKEND"] = (
+    "whitenoise.storage.CompressedManifestStaticFilesStorage"
+)
+
+if "AWS_STORAGE_BUCKET_NAME" in os.environ:
+    AWS_STORAGE_BUCKET_NAME = os.getenv("AWS_STORAGE_BUCKET_NAME")
+    AWS_S3_REGION_NAME = os.getenv("AWS_S3_REGION_NAME")
+    AWS_S3_ENDPOINT_URL = os.getenv("AWS_S3_ENDPOINT_URL")
+    AWS_S3_ACCESS_KEY_ID = os.getenv("AWS_S3_ACCESS_KEY_ID")
+    AWS_S3_SECRET_ACCESS_KEY = os.getenv("AWS_S3_SECRET_ACCESS_KEY")
+
+    INSTALLED_APPS.append("storages")
+
+    STORAGES["default"]["BACKEND"] = "storages.backends.s3boto3.S3Boto3Storage"
+
+    AWS_S3_OBJECT_PARAMETERS = {
+        'CacheControl': 'max-age=86400',
+    }
+
+LOGGING = {
+    "version": 1,
+    "disable_existing_loggers": False,
+    "handlers": {"console": {"class": "logging.StreamHandler"}},
+    "loggers": {
+        "django": {
+            "handlers": ["console"],
+            "level": os.getenv("DJANGO_LOG_LEVEL", "INFO"),
+        },
+    },
+}
+
+WAGTAIL_REDIRECTS_FILE_STORAGE = "cache"
+
+try:
+    from .local import *
+except ImportError:
+    pass
+```
+
+---
+
+## Deploying to Fly.io with Backblaze B2
+
+This section walks through the approach documented in the official Wagtail deployment guide.
+
+### Required dependencies
+
+Add the following to `requirements.txt`:
+
+```text
+Django>=4.2,<4.3
+wagtail==5.1.1
+gunicorn>=21.2.0,<22.0.0
+psycopg[binary]>=3.1.10,<3.2.0
+dj-database-url>=2.1.0,<3.0.0
+whitenoise>=5.0,<5.1
+django-storages[s3]>=1.14.0,<2.0.0
+```
+
+| Package | Purpose |
+|---|---|
+| `gunicorn` | WSGI server that runs your app inside Docker |
+| `psycopg` | PostgreSQL adapter |
+| `dj-database-url` | Parses `DATABASE_URL` into Django's `DATABASES` dict |
+| `whitenoise` | Serves compressed static files from the process |
+| `django-storages` | Connects media file storage to Backblaze B2 (S3-compatible) |
+
+### Set up Backblaze B2
+
+<Steps>
+  <Step title="Create a B2 bucket">
+    Log in at [backblaze.com](https://www.backblaze.com), go to **B2 Cloud Storage → Buckets**, and create a bucket:
+
+    | Setting | Value |
+    |---|---|
+    | Bucket Unique Name | e.g. `yourname-wagtail-portfolio` |
+    | Files in Bucket are | **Public** |
+    | Default Encryption | Disable |
+    | Object Lock | Disable |
+  </Step>
+
+  <Step title="Create an application key">
+    Go to **Account → Application Keys → Add a New Application Key**:
+
+    | Setting | Value |
+    |---|---|
+    | Allow access to Buckets | Your bucket |
+    | Type of Access | Read and Write |
+
+    Note the `keyID` (`AWS_S3_ACCESS_KEY_ID`) and `applicationKey` (`AWS_S3_SECRET_ACCESS_KEY`).
+  </Step>
+
+  <Step title="Create .env.production">
+    Create `.env.production` at your project root — add it to both `.gitignore` and `.dockerignore`:
+
+    ```text
+    AWS_STORAGE_BUCKET_NAME=yourname-wagtail-portfolio
+    AWS_S3_ENDPOINT_URL=https://s3.us-east-005.backblazeb2.com
+    AWS_S3_REGION_NAME=us-east-005
+    AWS_S3_ACCESS_KEY_ID=your-backblaze-keyID
+    AWS_S3_SECRET_ACCESS_KEY=your-backblaze-applicationKey
+    DJANGO_ALLOWED_HOSTS=yourname-wagtail-portfolio.fly.dev
+    DJANGO_CSRF_TRUSTED_ORIGINS=https://yourname-wagtail-portfolio.fly.dev
+    DJANGO_SETTINGS_MODULE=mysite.settings.production
+    ```
+
+    The `AWS_S3_REGION_NAME` is derived from the endpoint URL — e.g. `s3.us-east-005.backblazeb2.com` → `us-east-005`.
+
+    <Warning>
+    Never commit `.env.production` to version control. Anyone with these values can access your storage bucket and Fly.io app.
+    </Warning>
+  </Step>
+</Steps>
+
+### Set up Fly.io
+
+<Steps>
+  <Step title="Install flyctl and authenticate">
+    <Tabs>
+      <Tab title="macOS">
+        ```bash
+        brew install flyctl
+        fly auth login
+        ```
+      </Tab>
+      <Tab title="Linux">
+        ```bash
+        curl -L https://fly.io/install.sh | sh
+        fly auth login
+        ```
+      </Tab>
+      <Tab title="Windows (PowerShell)">
+        ```powershell
+        pwsh -Command "iwr https://fly.io/install.ps1 -useb | iex"
+        fly auth login
+        ```
+      </Tab>
+    </Tabs>
+  </Step>
+
+  <Step title="Launch the app">
+    ```bash
+    fly launch
+    ```
+
+    In the web UI that opens, configure:
+
+    | Field | Value |
+    |---|---|
+    | Region | Closest to your `AWS_S3_REGION_NAME` |
+    | VM Size | `shared-cpu-1x` |
+    | VM Memory | 512 MB |
+    | Database | Fly Postgres (smallest option) |
+
+    When prompted locally, answer `y` to overwrite `Dockerfile` and `fly.toml`.
+  </Step>
+
+  <Step title="Configure fly.toml">
+    Ensure your `fly.toml` includes the migration release command and static file serving:
+
+    ```toml
+    app = "yourname-wagtail-portfolio"
+    primary_region = "lhr"
+    console_command = "/code/manage.py shell"
+
+    [build]
+
+    [deploy]
+      release_command = "python manage.py migrate --noinput"
+
+    [env]
+      PORT = "8000"
+
+    [http_service]
+      internal_port = 8000
+      force_https = true
+      auto_stop_machines = true
+      auto_start_machines = true
+      min_machines_running = 0
+      processes = ["app"]
+
+    [[statics]]
+      guest_path = "/code/static"
+      url_prefix = "/static/"
+    ```
+  </Step>
+
+  <Step title="Configure Dockerfile for low memory">
+    Limit gunicorn to 1 worker to stay within the 512 MB VM memory:
+
+    ```dockerfile
+    CMD ["gunicorn", "--bind", ":8000", "--workers", "1", "mysite.wsgi"]
+    ```
+  </Step>
+
+  <Step title="Import secrets and deploy">
+    ```bash
+    # Import all variables from .env.production as Fly.io secrets
+    flyctl secrets import < .env.production
+
+    # Deploy (--ha=false creates one machine instead of two)
+    fly deploy --ha=false
+    ```
+
+    On Windows PowerShell:
+
+    ```powershell
+    Get-Content .env.production | flyctl secrets import
+    ```
+  </Step>
+</Steps>
+
+### Running management commands in production
+
+Open an SSH session to the running container:
+
+```bash
+flyctl ssh console
+```
+
+Then run any management command:
+
+```bash
+# Create a superuser non-interactively
+DJANGO_SUPERUSER_USERNAME=admin \
+DJANGO_SUPERUSER_EMAIL=admin@example.com \
+DJANGO_SUPERUSER_PASSWORD=changeme \
+python manage.py createsuperuser --noinput
+
+# Run migrations manually
+python manage.py migrate
+
+# Rebuild the search index
+python manage.py update_index
+
+# Collect static files
+python manage.py collectstatic --noinput
+```
+
+<Note>
+The `fly.toml` `release_command` runs `migrate --noinput` automatically on every `fly deploy`, so you only need to run migrations manually for one-off operations.
+</Note>
+
+---
+
+## Other hosting options
+
+<CardGroup cols={2}>
+  <Card title="CodeRed Cloud" icon="cloud" href="https://www.codered.cloud/">
+    First-class Wagtail support. Includes database, media hosting, and daily backups. No special packages required.
+  </Card>
+  <Card title="Divio" icon="cube" href="https://www.divio.com/">
+    Containerised deployments with automated backups and staging environments. Integrates smoothly with Wagtail.
+  </Card>
+  <Card title="Infrastructure providers" icon="server">
+    AWS, Azure, Google Cloud, Digital Ocean, and Linode all work well. You manage the Linux environment, database, and object storage directly.
+  </Card>
+  <Card title="Community tutorials" icon="book">
+    See the Wagtail docs for community-contributed deployment examples on other platforms.
+  </Card>
+</CardGroup>

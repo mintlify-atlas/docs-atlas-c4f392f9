@@ -1,0 +1,225 @@
+---
+title: "Internationalization"
+description: "Enable multi-language content in Wagtail using WAGTAIL_I18N_ENABLED, TranslatableMixin, locale management, and translation contrib apps."
+---
+
+Wagtail supports authoring content in multiple languages. By default it assumes a single language, but with a few configuration steps you can serve separate page trees per locale, auto-detect visitor languages, and integrate with translation management tools.
+
+<Note>
+Wagtail provides the infrastructure for creating and serving content in multiple languages. There are two options for managing translations in the admin interface: `wagtail.contrib.simple_translation` (built-in) or the more advanced [wagtail-localize](https://github.com/wagtail/wagtail-localize) (third-party). This page covers content internationalization only. For translating static template strings refer to the [Django i18n docs](https://docs.djangoproject.com/en/stable/topics/i18n/translation/).
+</Note>
+
+## How Wagtail handles multi-lingual content
+
+- Wagtail stores content in a **separate page tree for each locale**.
+- Every page and translatable snippet carries a `locale` foreign key and a `translation_key` UUID.
+- Pages that are translations of each other share the same `translation_key` value.
+- `locale` + `translation_key` have a `unique_together` constraint — one translation per locale.
+- Wagtail uses Django's `i18n_patterns` and `LocaleMiddleware` for URL prefixing and language detection.
+
+### The `Locale` model
+
+`Locale` (in `wagtail.models`) has two fields: `id` and `language_code` (a [BCP-47 tag](https://en.wikipedia.org/wiki/IETF_language_tag) such as `en` or `fr-fr`). The `objects` manager automatically excludes locales whose `language_code` is no longer present in `LANGUAGES`.
+
+```python
+# wagtail/models/i18n.py
+
+class Locale(models.Model):
+    language_code = models.CharField(max_length=100, unique=True)
+
+    objects = LocaleManager()      # excludes removed languages
+    all_objects = models.Manager() # includes removed languages
+
+    @classmethod
+    def get_default(cls):
+        """Returns the default Locale based on LANGUAGE_CODE."""
+        return cls.objects.get_for_language(settings.LANGUAGE_CODE)
+
+    @classmethod
+    def get_active(cls):
+        """Returns the Locale for the currently activated Django language."""
+        try:
+            return cls.objects.get_for_language(translation.get_language())
+        except (cls.DoesNotExist, LookupError):
+            return cls.get_default()
+```
+
+### `TranslatableMixin`
+
+Apply `TranslatableMixin` to any model (snippet, page sub-class, etc.) that needs translations:
+
+```python
+# wagtail/models/i18n.py
+
+class TranslatableMixin(models.Model):
+    translation_key = models.UUIDField(default=uuid.uuid4, editable=False)
+    locale = models.ForeignKey(
+        Locale,
+        on_delete=models.PROTECT,
+        related_name="+",
+        editable=False,
+        verbose_name=_("locale"),
+    )
+
+    class Meta:
+        abstract = True
+        unique_together = [("translation_key", "locale")]
+```
+
+The `.localized` property returns the translation for the currently active language, falling back to `self` when none exists.
+
+---
+
+## Configuration
+
+<Steps>
+  <Step title="Enable i18n in Django and Wagtail">
+    ```python
+    # myproject/settings.py
+
+    USE_I18N = True
+    WAGTAIL_I18N_ENABLED = True
+
+    # Optional: display dates/numbers in the user's local format
+    USE_L10N = True
+    ```
+  </Step>
+
+  <Step title="Configure available languages">
+    Set `LANGUAGES` (frontend) and `WAGTAIL_CONTENT_LANGUAGES` (content authoring). They can be identical:
+
+    ```python
+    # myproject/settings.py
+
+    WAGTAIL_CONTENT_LANGUAGES = LANGUAGES = [
+        ('en', "English"),
+        ('fr', "French"),
+        ('es', "Spanish"),
+    ]
+    ```
+
+    Or different, if you want programmatic localisation (date formats, currency) without separate content trees:
+
+    ```python
+    LANGUAGES = [
+        ('en-GB', "English (Great Britain)"),
+        ('en-US', "English (United States)"),
+        ('fr-FR', "French (France)"),
+        ('fr-CA', "French (Canada)"),
+    ]
+
+    WAGTAIL_CONTENT_LANGUAGES = [
+        ('en-GB', "English"),
+        ('fr-FR', "French"),
+    ]
+    ```
+
+    <Warning>
+    Whenever `WAGTAIL_CONTENT_LANGUAGES` changes, update the `Locale` table to match — via a data migration or through the optional locale management UI.
+    </Warning>
+  </Step>
+
+  <Step title="Enable the locale management UI (optional)">
+    Add `wagtail.locales` to `INSTALLED_APPS` to let administrators manage locales from the Wagtail admin:
+
+    ```python
+    INSTALLED_APPS = [
+        # ...
+        'wagtail.locales',
+        # ...
+    ]
+    ```
+  </Step>
+
+  <Step title="Add language prefixes to URLs">
+    Wrap Wagtail's URL patterns in `i18n_patterns`:
+
+    ```python
+    # myproject/urls.py
+
+    from django.conf.urls.i18n import i18n_patterns
+
+    # Non-translatable admin URLs — do NOT wrap these
+    urlpatterns = [
+        path('django-admin/', admin.site.urls),
+        path('admin/', include(wagtailadmin_urls)),
+        path('documents/', include(wagtaildocs_urls)),
+    ]
+
+    # Translatable URLs — available under /en/, /fr/, etc.
+    urlpatterns += i18n_patterns(
+        path('search/', search_views.search, name='search'),
+        path("", include(wagtail_urls)),
+    )
+    ```
+
+    To keep your default language unprefixed, pass `prefix_default_language=False`:
+
+    ```python
+    urlpatterns += i18n_patterns(
+        path('search/', search_views.search, name='search'),
+        path("", include(wagtail_urls)),
+        prefix_default_language=False,
+    )
+    ```
+
+    With `LANGUAGE_CODE = 'en'` this gives `/search/` for English and `/fr/search/` for French.
+  </Step>
+
+  <Step title="Add LocaleMiddleware for language detection">
+    Django's `LocaleMiddleware` reads the browser's `Accept-Language` header and redirects visitors to the correct language prefix:
+
+    ```python
+    MIDDLEWARE = [
+        # ...
+        'django.middleware.locale.LocaleMiddleware',
+        # ...
+    ]
+    ```
+
+    <Tip>
+    If you need custom routing logic, you can call `django.utils.translation.activate()` directly before the `wagtail.views.serve` view is invoked, instead of using `LocaleMiddleware`.
+    </Tip>
+  </Step>
+</Steps>
+
+---
+
+## Translating pages
+
+Multi-lingual sites have one homepage per locale, all stored as siblings in the page tree. Wagtail finds translated homepages by looking for pages that share the same `translation_key` as the site's configured root page. Publish a translated homepage to make the site available in a new locale.
+
+If no homepage matches the visitor's language, Wagtail falls back to the root page defined on the `Site` record.
+
+---
+
+## Translation management apps
+
+<CardGroup cols={2}>
+  <Card title="simple_translation" icon="language">
+    **`wagtail.contrib.simple_translation`** — built-in app that adds a "Translate" action to pages and snippets. It copies content into the new locale so editors can translate it manually. Suitable for smaller sites or straightforward workflows.
+  </Card>
+  <Card title="wagtail-localize" icon="globe">
+    **[wagtail-localize](https://github.com/wagtail/wagtail-localize)** — third-party package with a full translation editor, string-level diffing, machine translation integrations, and PO file export. Recommended for larger projects with high translation volume.
+  </Card>
+</CardGroup>
+
+### Enabling simple_translation
+
+```python
+INSTALLED_APPS = [
+    # ...
+    'wagtail.contrib.simple_translation',
+    # ...
+]
+```
+
+After adding the app and running `manage.py migrate`, a **Translate** button appears on pages and snippets in the Wagtail admin.
+
+---
+
+## Notes on changing `LANGUAGE_CODE`
+
+<Note>
+On initial migration, Wagtail creates a `Locale` record for the language in `LANGUAGE_CODE` at migration time, and all existing pages are assigned to it. If you changed `LANGUAGE_CODE` after running the initial migrations, update the `Locale` record manually in the shell before enabling `WAGTAIL_I18N_ENABLED`, otherwise existing content will be attached to the wrong locale.
+</Note>

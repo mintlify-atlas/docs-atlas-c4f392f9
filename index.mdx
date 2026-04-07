@@ -1,97 +1,85 @@
 ---
-title: "Introduction"
-description: "Welcome to the new home for your documentation"
+title: "Wagtail Documentation"
+description: "The open source Django CMS focused on flexibility and editor experience. Build content-rich websites with complete control over design and structure."
 ---
 
-## Setting up
+Wagtail is a powerful content management system built on Django. It gives developers full control over front-end design and data structure while providing editors with a fast, elegant interface. Used by NASA, Google, the NHS, MIT, and thousands of other organizations worldwide.
 
-Get your documentation site up and running in minutes.
-
-<Card
-  title="Start here"
-  icon="rocket"
-  href="/quickstart"
-  horizontal
->
-  Follow our three step quickstart guide.
-</Card>
-
-## Make it yours
-
-Design a docs site that looks great and empowers your users.
-
-<Columns cols={2}>
-  <Card
-    title="Edit locally"
-    icon="pen-to-square"
-    href="/development"
-  >
-    Edit your docs locally and preview them in real time.
+<CardGroup cols={2}>
+  <Card title="Quick Start" icon="rocket" href="/quickstart">
+    Create your first Wagtail project in minutes with the CLI scaffold tool.
   </Card>
-  <Card
-    title="Customize your site"
-    icon="palette"
-    href="/essentials/settings"
-  >
-    Customize the design and colors of your site to match your brand.
+  <Card title="Integrating with Django" icon="puzzle-piece" href="/integrating-into-django">
+    Add Wagtail to an existing Django project step by step.
   </Card>
-    <Card
-    title="Set up navigation"
-    icon="map"
-    href="/essentials/navigation"
-  >
-    Organize your docs to help users find what they need and succeed with your product.
+  <Card title="Page Models" icon="file-lines" href="/concepts/pages">
+    Learn how Wagtail pages work and how to define custom page types.
   </Card>
-  <Card
-    title="API documentation"
-    icon="terminal"
-    href="/api-reference/introduction"
-  >
-    Auto-generate API documentation from OpenAPI specifications.
+  <Card title="StreamField" icon="layer-group" href="/concepts/streamfield">
+    Build flexible, structured content with Wagtail's powerful block system.
   </Card>
-</Columns>
+</CardGroup>
 
-## Create beautiful pages
+## What you can build
 
-Everything you need to create world-class documentation.
+Wagtail supports everything from simple editorial sites to large-scale, multi-language platforms with decoupled frontends.
 
-<Columns cols={2}>
-  <Card
-    title="Write with MDX"
-    icon="pen-fancy"
-    href="/essentials/markdown"
-  >
-    Use MDX to style your docs pages.
+<CardGroup cols={3}>
+  <Card title="Content Sites" icon="newspaper" href="/concepts/pages">
+    Define page types as Django models with full control over fields and templates.
   </Card>
-  <Card
-    title="Code samples"
-    icon="code"
-    href="/essentials/code"
-  >
-    Add sample code to demonstrate how to use your product.
+  <Card title="Headless CMS" icon="server" href="/building/headless">
+    Expose content via the built-in REST API for React, Next.js, or any frontend.
   </Card>
-  <Card
-    title="Images"
-    icon="image"
-    href="/essentials/images"
-  >
-    Display images and other media.
+  <Card title="Multi-language" icon="language" href="/advanced/i18n">
+    Author and serve content in multiple languages with locale-aware page trees.
   </Card>
-  <Card
-    title="Reusable snippets"
-    icon="recycle"
-    href="/essentials/reusable-snippets"
-  >
-    Write once and reuse across your docs.
-  </Card>
-</Columns>
+</CardGroup>
 
-## Need inspiration?
+## Get started
 
-<Card
-  title="See complete examples"
-  icon="stars"
-  href="https://mintlify.com/customers"
->
-  Browse our showcase of exceptional documentation sites.
-</Card>
+<Steps>
+  <Step title="Install Wagtail">
+    Install Wagtail into a Python virtual environment:
+    ```bash
+    pip install wagtail
+    ```
+  </Step>
+  <Step title="Scaffold your project">
+    Use the Wagtail CLI to create a new project with all required files:
+    ```bash
+    wagtail start mysite
+    cd mysite
+    pip install -r requirements.txt
+    ```
+  </Step>
+  <Step title="Run migrations and create a superuser">
+    ```bash
+    python manage.py migrate
+    python manage.py createsuperuser
+    ```
+  </Step>
+  <Step title="Start the development server">
+    ```bash
+    python manage.py runserver
+    ```
+    Visit `http://localhost:8000/admin/` to access the Wagtail admin.
+  </Step>
+</Steps>
+
+## Explore the docs
+
+<CardGroup cols={2}>
+  <Card title="Core Concepts" icon="book" href="/concepts/pages">
+    Understand pages, StreamField, snippets, images, and search.
+  </Card>
+  <Card title="Building & Customizing" icon="wrench" href="/building/hooks">
+    Extend Wagtail with hooks, custom templates, permissions, and workflows.
+  </Card>
+  <Card title="Reference" icon="code" href="/reference/settings">
+    Full reference for settings, hooks, panels, signals, and management commands.
+  </Card>
+  <Card title="Content API" icon="plug" href="/reference/api-overview">
+    Use the built-in REST API to serve content to any frontend or application.
+  </Card>
+</CardGroup>

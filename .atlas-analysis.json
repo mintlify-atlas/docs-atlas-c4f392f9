@@ -1,0 +1,113 @@
+{
+  "projectType": "framework",
+  "projectName": "Wagtail",
+  "projectDescription": "A flexible, Django-based open source content management system focused on developer control and editor user experience.",
+  "theme": "maple",
+  "primaryColor": "#7c7c7c",
+  "lightColor": "#090909",
+  "darkColor": "#dadada",
+  "navigation": {
+    "tabs": [
+      {
+        "tab": "Documentation",
+        "groups": [
+          {
+            "group": "Get Started",
+            "pages": [
+              "introduction",
+              "quickstart",
+              "integrating-into-django"
+            ]
+          },
+          {
+            "group": "Core Concepts",
+            "pages": [
+              "concepts/pages",
+              "concepts/streamfield",
+              "concepts/snippets",
+              "concepts/images",
+              "concepts/search"
+            ]
+          },
+          {
+            "group": "Building & Customizing",
+            "pages": [
+              "building/templates",
+              "building/hooks",
+              "building/permissions",
+              "building/workflows",
+              "building/headless"
+            ]
+          },
+          {
+            "group": "Advanced Topics",
+            "pages": [
+              "advanced/i18n",
+              "advanced/performance",
+              "advanced/multi-site",
+              "advanced/deployment"
+            ]
+          }
+        ]
+      },
+      {
+        "tab": "Reference",
+        "groups": [
+          {
+            "group": "API & Extension",
+            "pages": [
+              "reference/hooks-reference",
+              "reference/panels",
+              "reference/settings",
+              "reference/signals",
+              "reference/management-commands"
+            ]
+          },
+          {
+            "group": "Models & Fields",
+            "pages": [
+              "reference/page-model",
+              "reference/streamfield-blocks",
+              "reference/viewsets"
+            ]
+          },
+          {
+            "group": "Content API",
+            "pages": [
+              "reference/api-overview",
+              "reference/api-endpoints"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "keyFeatures": [
+    "StreamField: flexible mixed-content editing with reusable block types",
+    "Hooks system: customizable admin and frontend behavior via wagtail_hooks.py",
+    "Built-in REST API (v2) for headless CMS and decoupled frontends",
+    "Powerful image management with focal-point cropping and renditions",
+    "Snippets: reusable non-page content models with full admin UI",
+    "Multi-site and multi-language (i18n) support out of the box",
+    "Integrated full-text search with Elasticsearch and PostgreSQL backends",
+    "Workflow and moderation system for editorial review",
+    "Extensible admin with generic class-based views and custom viewsets",
+    "Wagtail CLI scaffold command for rapid project setup"
+  ],
+  "publicApiSurface": [
+    "wagtail.models.Page",
+    "wagtail.fields.StreamField",
+    "wagtail.fields.RichTextField",
+    "wagtail.blocks (CharBlock, RichTextBlock, StructBlock, ListBlock, StreamBlock, ImageBlock, etc.)",
+    "wagtail.admin.panels (FieldPanel, MultiFieldPanel, InlinePanel, TabbedInterface)",
+    "wagtail.snippets.models.register_snippet",
+    "wagtail.images.models.AbstractImage",
+    "wagtail.search.index (SearchField, FilterField)",
+    "wagtail.hooks.register / @hooks.register decorator",
+    "wagtail.api.v2 REST API router and viewsets",
+    "wagtail.contrib (typed_table_block, routable_page, simple_translation, etc.)",
+    "wagtail.models.Workflow / WorkflowTask",
+    "wagtail start <project> CLI command",
+    "wagtail.admin.viewsets (SnippetViewSet, ModelViewSet)"
+  ]
+}

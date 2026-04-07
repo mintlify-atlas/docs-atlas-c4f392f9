@@ -1,0 +1,481 @@
+---
+title: Search
+description: How to configure search backends, index models with SearchField and FilterField, and run searches against pages and custom models.
+---
+
+Wagtail includes a comprehensive search system that works with multiple backends. Pages, images, and documents are indexed automatically. You can extend indexing to custom models and extra fields, and query the index with filtering, faceting, and phrase/fuzzy matching.
+
+---
+
+## Search backends
+
+<CardGroup cols={2}>
+  <Card title="Database backend" icon="database">
+    Uses the database's built-in full-text capabilities. Works out of the box with PostgreSQL (full-text search) and SQLite/MySQL (basic substring matching). No extra dependencies required.
+  </Card>
+  <Card title="Elasticsearch backend" icon="magnifying-glass">
+    Uses an external Elasticsearch cluster for advanced ranking, fuzzy matching, and faceted search. Requires the `elasticsearch` Python package and a running Elasticsearch instance.
+  </Card>
+</CardGroup>
+
+### Configuring backends
+
+```python
+# settings.py — database backend (default)
+WAGTAILSEARCH_BACKENDS = {
+    'default': {
+        'BACKEND': 'wagtail.search.backends.database',
+    }
+}
+```
+
+```python
+# settings.py — Elasticsearch backend
+WAGTAILSEARCH_BACKENDS = {
+    'default': {
+        'BACKEND': 'wagtail.search.backends.elasticsearch8',
+        'URLS': ['http://localhost:9200'],
+        'INDEX': 'wagtail',
+        'TIMEOUT': 5,
+    }
+}
+```
+
+---
+
+## Keeping the index in sync
+
+When using a backend that maintains a separate index (such as Elasticsearch), you need to keep it in sync with the database.
+
+### Automatic signal handlers
+
+`wagtail.search` registers save/delete signal handlers that automatically update the index whenever indexed model instances are saved or deleted. These handlers are enabled by default.
+
+Disable auto-updates for a single model:
+
+```python
+class MyPage(Page):
+    search_auto_update = False
+```
+
+Disable auto-updates for a backend:
+
+```python
+WAGTAILSEARCH_BACKENDS = {
+    'default': {
+        'BACKEND': 'wagtail.search.backends.elasticsearch8',
+        'AUTO_UPDATE': False,
+    }
+}
+```
+
+### The `update_index` command
+
+Rebuild the entire index from scratch:
+
+```sh
+./manage.py update_index
+```
+
+Run this command:
+- Once a week as routine maintenance
+- After bulk-importing content via a script
+- After changing model definitions or search configuration
+
+<Warning>
+  The `update_index` command may return no results while it is running. Avoid running it at peak traffic times.
+</Warning>
+
+---
+
+## Indexing extra fields
+
+### On Page subclasses
+
+Add extra fields to `search_fields` by extending the list inherited from `Page`:
+
+```python
+from wagtail.search import index
+from django.utils import timezone
+
+class EventPage(Page):
+    description = models.TextField()
+    date = models.DateField()
+
+    search_fields = Page.search_fields + [
+        index.SearchField('description'),
+        index.FilterField('date'),
+    ]
+```
+
+The `Page` base class already indexes:
+
+```python
+search_fields = [
+    index.SearchField("title", boost=2),
+    index.AutocompleteField("title"),
+    index.FilterField("title"),
+    index.FilterField("id"),
+    index.FilterField("live"),
+    # ... and more filter fields
+]
+```
+
+### Field types
+
+<Tabs>
+  <Tab title="SearchField">
+    Indexes a field for full-text search. Only complete words match by default (except with the database fallback backend).
+
+    ```python
+    index.SearchField('description')
+    ```
+
+    Options:
+    - `boost` — controls ranking importance. The page `title` field uses `boost=2` by default; all other fields default to `1`. PostgreSQL maps boost values to four weight levels (A–D).
+    - `es_extra` — pass any Elasticsearch mapping settings not yet supported by Wagtail.
+  </Tab>
+  <Tab title="AutocompleteField">
+    Indexes a field for partial-word (prefix) matching, useful for real-time suggestions. Use only on fields that will be displayed in search results.
+
+    ```python
+    index.AutocompleteField('title', boost=10)
+    ```
+  </Tab>
+  <Tab title="FilterField">
+    Stores a field in the index to support filtering and faceting. Does not enable full-text search.
+
+    ```python
+    index.FilterField('date')
+    ```
+  </Tab>
+  <Tab title="RelatedFields">
+    Indexes fields from related objects via `ForeignKey` or reverse accessors.
+
+    ```python
+    from wagtail.search import index
+
+    class Book(models.Model, index.Indexed):
+        search_fields = [
+            index.SearchField('title'),
+            index.FilterField('published_date'),
+            index.RelatedFields('author', [
+                index.SearchField('name'),
+            ]),
+        ]
+    ```
+  </Tab>
+</Tabs>
+
+### Indexing callables and properties
+
+`SearchField` and `FilterField` can index any method or attribute on the model, not just database fields. This is useful for indexing computed values or fields on related models:
+
+```python
+class EventPage(Page):
+    IS_PRIVATE_CHOICES = (
+        (False, "Public"),
+        (True, "Private"),
+    )
+    is_private = models.BooleanField(choices=IS_PRIVATE_CHOICES)
+
+    search_fields = Page.search_fields + [
+        index.SearchField('get_is_private_display'),
+        index.FilterField('is_private'),
+    ]
+```
+
+```python
+class BookPage(Page):
+    def get_related_link_titles(self):
+        return '\n'.join(self.related_links.all().values_list('name', flat=True))
+
+    search_fields = Page.search_fields + [
+        index.SearchField('get_related_link_titles'),
+    ]
+```
+
+### Indexing custom models
+
+Any Django model can be made searchable by inheriting from `index.Indexed` and declaring `search_fields`:
+
+```python
+from wagtail.search import index
+
+class Book(index.Indexed, models.Model):
+    title = models.CharField(max_length=255)
+    genre = models.CharField(max_length=255, choices=GENRE_CHOICES)
+    author = models.ForeignKey(Author, on_delete=models.CASCADE)
+    published_date = models.DateTimeField()
+
+    search_fields = [
+        index.SearchField('title', boost=10),
+        index.AutocompleteField('title', boost=10),
+        index.SearchField('get_genre_display'),
+        index.FilterField('genre'),
+        index.FilterField('author'),
+        index.FilterField('published_date'),
+    ]
+```
+
+### Disabling indexing for a model
+
+Set `search_fields = []` to completely disable indexing for a model:
+
+```python
+class MyPage(Page):
+    search_fields = []
+```
+
+---
+
+## Running searches
+
+### Searching pages
+
+Use the `.search()` method on any `PageQuerySet`:
+
+```python
+from wagtail.models import Page
+
+results = Page.objects.live().search("Hello world")
+```
+
+Filter first, then search:
+
+```python
+from wagtail.models import EventPage
+
+EventPage.objects.live().descendant_of(events_index).search("Event")
+```
+
+<Note>
+  Always apply QuerySet filters **before** calling `.search()`. Calling `.search()` converts the QuerySet into a `SearchResults` object that does not support further QuerySet chaining.
+</Note>
+
+### Autocomplete
+
+```python
+EventPage.objects.live().autocomplete("Eve")
+```
+
+### Searching images and documents
+
+```python
+from wagtail.images.models import Image
+
+Image.objects.filter(uploaded_by_user=user).search("Hello")
+```
+
+### Searching custom models
+
+Custom models that inherit from `index.Indexed` must be searched through the backend directly:
+
+```python
+from wagtail.search.backends import get_search_backend
+
+s = get_search_backend()
+s.search("chocolate factory", Book)
+
+# With a filtered queryset
+roald_dahl = Author.objects.get(name="Roald Dahl")
+s.search("chocolate factory", Book.objects.filter(author=roald_dahl))
+```
+
+### Limiting the fields searched
+
+```python
+EventPage.objects.search("Event", fields=["title"])
+```
+
+---
+
+## Search behavior
+
+### Search operator
+
+<Tabs>
+  <Tab title="or (default for Elasticsearch)">
+    Returns results that match **at least one** of the query terms. Produces more results but may include less-relevant matches.
+
+    ```python
+    Page.objects.search("Hello world", operator="or")
+    ```
+  </Tab>
+  <Tab title="and (default for database)">
+    Returns results that match **all** query terms. More precise but requires the user to be specific.
+
+    ```python
+    Page.objects.search("Hello world", operator="and")
+    ```
+  </Tab>
+</Tabs>
+
+### Phrase searching
+
+Use `Phrase` to require terms to appear together in the exact order:
+
+```python
+from wagtail.search.query import Phrase
+
+Page.objects.search(Phrase("Hello world"))
+```
+
+### Fuzzy matching
+
+`Fuzzy` returns results within a Levenshtein edit distance of the query term. Supported by Elasticsearch only.
+
+```python
+from wagtail.search.query import Fuzzy
+
+Page.objects.search(Fuzzy("Hallo"))
+```
+
+### Complex query composition
+
+Combine query objects with `&` and `|` operators:
+
+```python
+from wagtail.search.query import PlainText, Phrase, Boost
+
+# Match "hello world" or "hello earth", ranking "hello world" higher
+Page.objects.search(
+    Boost(Phrase("Hello world"), 10.0) | Phrase("Hello earth")
+)
+```
+
+<Note>
+  `Boost` is not supported by the PostgreSQL or database search backends.
+</Note>
+
+### Query string parsing
+
+Parse user-typed query strings that may include double-quoted phrases and `key:value` filters:
+
+```python
+from wagtail.search.utils import parse_query_string
+
+filters, query = parse_query_string(
+    'my query "this is a phrase" published:yes',
+    operator='and',
+)
+```
+
+Example search view using `parse_query_string`:
+
+```python
+from wagtail.search.utils import parse_query_string
+from wagtail.models import Page
+
+def search(request):
+    query_string = request.GET.get('query', '')
+    filters, query = parse_query_string(query_string, operator='and')
+
+    pages = Page.objects.live()
+
+    published_filter = filters.get('published', '').lower()
+    if published_filter in ['yes', 'true']:
+        pages = pages.filter(live=True)
+    elif published_filter in ['no', 'false']:
+        pages = pages.filter(live=False)
+
+    results = pages.search(query)
+    return render(request, 'search_results.html', {
+        'search_query': query_string,
+        'search_results': results,
+    })
+```
+
+---
+
+## Faceted search
+
+The `.facet(field_name)` method returns an `OrderedDict` of `{id: count}` pairs, ordered by count descending:
+
+```python
+Page.objects.search("Test").facet("content_type_id")
+# OrderedDict([('2', 4), ('1', 2)])
+```
+
+---
+
+## Custom ordering
+
+By default, search results are ordered by relevance. To preserve an existing QuerySet order:
+
+```python
+EventPage.objects.order_by('date').search("Event", order_by_relevance=False)
+```
+
+---
+
+## Annotating results with score
+
+Retrieve the Elasticsearch relevance score for each result:
+
+```python
+events = EventPage.objects.search("Event").annotate_score("_score")
+for event in events:
+    print(event.title, event._score)
+```
+
+Scores are only comparable within the same query; they have no absolute meaning.
+
+---
+
+## Example search view
+
+<CodeGroup>
+
+```python views.py
+from django.shortcuts import render
+from wagtail.models import Page
+from wagtail.contrib.search_promotions.models import Query
+
+
+def search(request):
+    search_query = request.GET.get('query', None)
+    if search_query:
+        search_results = Page.objects.live().search(search_query)
+        Query.get(search_query).add_hit()
+    else:
+        search_results = Page.objects.none()
+
+    return render(request, 'search_results.html', {
+        'search_query': search_query,
+        'search_results': search_results,
+    })
+```
+
+```html+django search_results.html
+{% extends "base.html" %}
+{% load wagtailcore_tags %}
+
+{% block title %}Search{% endblock %}
+
+{% block content %}
+    <form action="{% url 'search' %}" method="get">
+        <input type="text" name="query" value="{{ search_query }}">
+        <input type="submit" value="Search">
+    </form>
+
+    {% if search_results %}
+        <ul>
+            {% for result in search_results %}
+                <li>
+                    <h4><a href="{% pageurl result %}">{{ result }}</a></h4>
+                    {% if result.search_description %}
+                        {{ result.search_description|safe }}
+                    {% endif %}
+                </li>
+            {% endfor %}
+        </ul>
+    {% elif search_query %}
+        No results found
+    {% else %}
+        Please type something into the search box
+    {% endif %}
+{% endblock %}
+```
+
+</CodeGroup>

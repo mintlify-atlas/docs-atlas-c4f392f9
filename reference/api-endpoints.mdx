@@ -1,0 +1,510 @@
+---
+title: "API endpoints reference"
+description: "Reference for the Wagtail Content API v2 endpoints — pages, images, and documents — including all query parameters, response formats, and field selection."
+---
+
+All endpoints return JSON. The default base path is `/api/v2/` (configured in your project's `urls.py`). Responses always contain `meta.total_count` and an `items` array.
+
+<Note>
+  The exact URLs and available endpoints depend on how the API has been configured in your project. See [Content API overview](/reference/api-overview) for setup instructions.
+</Note>
+
+---
+
+## Common response format
+
+Every listing response follows this structure:
+
+```json
+{
+    "meta": {
+        "total_count": 50
+    },
+    "items": [
+        {
+            "id": 1,
+            "meta": {
+                "type": "app_label.ModelName",
+                "detail_url": "https://api.example.com/api/v2/pages/1/"
+            },
+            "title": "Example page"
+        }
+    ]
+}
+```
+
+Every object in both listing and detail responses includes these common fields:
+
+<ResponseField name="id" type="number">
+  The unique ID of the object. Note: each content type (pages, images, documents) has its own ID space. Combine `id` with `type` for a globally unique identifier.
+</ResponseField>
+
+<ResponseField name="meta.type" type="string">
+  The model type in `app_label.ModelName` format (e.g. `"blog.BlogPage"`).
+</ResponseField>
+
+<ResponseField name="meta.detail_url" type="string">
+  The URL of the detail view for this object.
+</ResponseField>
+
+---
+
+## Pages endpoint
+
+### `GET /api/v2/pages/`
+
+Returns a paginated list of live pages visible to the requesting user. Pages behind view restrictions inaccessible to the current user are excluded automatically.
+
+#### Default response fields
+
+<ResponseField name="id" type="number">Unique page ID.</ResponseField>
+<ResponseField name="meta.type" type="string">Page model type, e.g. `"blog.BlogPage"`.</ResponseField>
+<ResponseField name="meta.detail_url" type="string">URL to the page's detail endpoint.</ResponseField>
+<ResponseField name="meta.html_url" type="string">Public frontend URL of the page (if the site has a Wagtail-rendered frontend).</ResponseField>
+<ResponseField name="meta.slug" type="string">The page's URL slug.</ResponseField>
+<ResponseField name="meta.first_published_at" type="string">ISO 8601 date/time of first publication.</ResponseField>
+<ResponseField name="title" type="string">The page title.</ResponseField>
+
+Additional `meta` fields available (not returned by default in listings, included in detail views):
+
+<ResponseField name="meta.show_in_menus" type="boolean">Whether the page is flagged for site menus.</ResponseField>
+<ResponseField name="meta.seo_title" type="string">SEO title override.</ResponseField>
+<ResponseField name="meta.search_description" type="string">SEO meta description.</ResponseField>
+<ResponseField name="meta.alias_of" type="object | null">If the page is an alias, contains the original page's ID and full URL.</ResponseField>
+<ResponseField name="meta.parent" type="object">
+  Nested parent page info. Only available in detail views (`detail_only`).
+</ResponseField>
+<ResponseField name="meta.locale" type="string">
+  BCP 47 locale code (e.g. `"en-us"`). Only included when `WAGTAIL_I18N_ENABLED = True`.
+</ResponseField>
+
+#### Example request
+
+```bash
+GET /api/v2/pages/
+```
+
+```json
+{
+    "meta": {
+        "total_count": 10
+    },
+    "items": [
+        {
+            "id": 2,
+            "meta": {
+                "type": "home.HomePage",
+                "detail_url": "https://api.example.com/api/v2/pages/2/",
+                "html_url": "https://www.example.com/",
+                "slug": "home",
+                "first_published_at": "2024-01-15T10:00:00Z"
+            },
+            "title": "Home"
+        }
+    ]
+}
+```
+
+---
+
+### `GET /api/v2/pages/{id}/`
+
+Returns full detail for a single page, identified by its integer ID. All exported fields are returned by default (unlike the listing view, which returns a subset).
+
+```bash
+GET /api/v2/pages/3/
+```
+
+```json
+{
+    "id": 3,
+    "meta": {
+        "type": "blog.BlogPage",
+        "detail_url": "https://api.example.com/api/v2/pages/3/",
+        "html_url": "https://www.example.com/blog/my-post/",
+        "slug": "my-post",
+        "show_in_menus": false,
+        "seo_title": "",
+        "search_description": "",
+        "first_published_at": "2024-03-01T09:00:00Z",
+        "parent": {
+            "id": 2,
+            "meta": {
+                "type": "blog.BlogIndexPage",
+                "detail_url": "https://api.example.com/api/v2/pages/2/",
+                "html_url": "https://www.example.com/blog/"
+            },
+            "title": "Blog"
+        }
+    },
+    "title": "My post",
+    "published_date": "2024-03-01",
+    "body": "<p>Post body here.</p>"
+}
+```
+
+---
+
+### `GET /api/v2/pages/find/`
+
+Redirects (HTTP 302) to the detail view of a page identified by HTML path or ID. Returns HTTP 404 if not found.
+
+```bash
+GET /api/v2/pages/find/?html_path=/blog/my-post/
+GET /api/v2/pages/find/?id=3
+```
+
+---
+
+## Images endpoint
+
+### `GET /api/v2/images/`
+
+Returns a paginated list of all images.
+
+#### Default response fields
+
+<ResponseField name="id" type="number">Unique image ID.</ResponseField>
+<ResponseField name="meta.type" type="string">Always `"wagtailimages.Image"` (or custom model type).</ResponseField>
+<ResponseField name="meta.detail_url" type="string">URL to the image's detail endpoint.</ResponseField>
+<ResponseField name="meta.tags" type="array">List of tag strings associated with the image.</ResponseField>
+<ResponseField name="meta.download_url" type="string">URL to the original uploaded image file.</ResponseField>
+<ResponseField name="title" type="string">Image title (also used as `alt` text in Wagtail templates).</ResponseField>
+<ResponseField name="width" type="number">Width of the original image in pixels.</ResponseField>
+<ResponseField name="height" type="number">Height of the original image in pixels.</ResponseField>
+
+#### Example
+
+```bash
+GET /api/v2/images/
+```
+
+```json
+{
+    "meta": { "total_count": 3 },
+    "items": [
+        {
+            "id": 1,
+            "meta": {
+                "type": "wagtailimages.Image",
+                "detail_url": "https://api.example.com/api/v2/images/1/",
+                "tags": ["banner"],
+                "download_url": "/media/images/banner.jpg"
+            },
+            "title": "Homepage banner",
+            "width": 1920,
+            "height": 600
+        }
+    ]
+}
+```
+
+### `GET /api/v2/images/{id}/`
+
+Returns full detail for a single image.
+
+---
+
+## Documents endpoint
+
+### `GET /api/v2/documents/`
+
+Returns a paginated list of all documents.
+
+#### Default response fields
+
+<ResponseField name="id" type="number">Unique document ID.</ResponseField>
+<ResponseField name="meta.type" type="string">Always `"wagtaildocs.Document"` (or custom model type).</ResponseField>
+<ResponseField name="meta.detail_url" type="string">URL to the document's detail endpoint.</ResponseField>
+<ResponseField name="meta.tags" type="array">List of tag strings associated with the document.</ResponseField>
+<ResponseField name="meta.download_url" type="string">URL to download the document file.</ResponseField>
+<ResponseField name="title" type="string">Document title.</ResponseField>
+
+#### Example
+
+```bash
+GET /api/v2/documents/
+```
+
+```json
+{
+    "meta": { "total_count": 1 },
+    "items": [
+        {
+            "id": 1,
+            "meta": {
+                "type": "wagtaildocs.Document",
+                "detail_url": "https://api.example.com/api/v2/documents/1/",
+                "tags": [],
+                "download_url": "/documents/1/annual-report.pdf"
+            },
+            "title": "Annual Report 2024"
+        }
+    ]
+}
+```
+
+### `GET /api/v2/documents/{id}/`
+
+Returns full detail for a single document.
+
+---
+
+## Query parameters
+
+The following parameters apply to all listing endpoints unless noted.
+
+### Pagination
+
+<ParamField query="limit" type="integer" default="20">
+  Number of items to return per request. The maximum is controlled by `WAGTAILAPI_LIMIT_MAX` (default `20`). Set to `None` in settings to remove the cap.
+
+  ```
+  GET /api/v2/pages/?limit=5
+  ```
+</ParamField>
+
+<ParamField query="offset" type="integer" default="0">
+  Number of items to skip. Used together with `limit` to paginate through results.
+
+  ```
+  GET /api/v2/pages/?offset=20&limit=20
+  ```
+
+  <Note>`offset` cannot be used with `?order=random`.</Note>
+</ParamField>
+
+---
+
+### Field selection
+
+<ParamField query="fields" type="string">
+  Comma-separated list of fields to include or exclude in the response.
+
+  <AccordionGroup>
+    <Accordion title="Add specific fields">
+      ```
+      GET /api/v2/pages/?fields=body,feed_image
+      ```
+      Adds `body` and `feed_image` to the default fields.
+    </Accordion>
+    <Accordion title="Add nested sub-fields">
+      ```
+      GET /api/v2/pages/?fields=feed_image(width,height)
+      ```
+      Nests `width` and `height` from the related image in the response.
+    </Accordion>
+    <Accordion title="All fields (asterisk)">
+      ```
+      GET /api/v2/pages/?fields=*
+      ```
+      Returns all available exported fields. Useful for discovery.
+    </Accordion>
+    <Accordion title="Remove fields (prefix with -)">
+      ```
+      GET /api/v2/pages/?fields=-title,body
+      ```
+      Removes `title` and adds `body`.
+
+      ```
+      GET /api/v2/pages/?fields=*,-body
+      ```
+      All fields except `body`.
+    </Accordion>
+    <Accordion title="Exact field list (prefix with _)">
+      ```
+      GET /api/v2/pages/?fields=_,title,body
+      ```
+      Returns only `title` and `body`. The leading `_` clears all default fields first.
+    </Accordion>
+  </AccordionGroup>
+</ParamField>
+
+---
+
+### Type filtering (pages only)
+
+<ParamField query="type" type="string">
+  Filters results to a specific page type, given as `app_label.ModelName`. Multiple types can be comma-separated. Also enables access to custom `api_fields` defined on that page model.
+
+  ```
+  GET /api/v2/pages/?type=blog.BlogPage&fields=published_date,body
+  ```
+</ParamField>
+
+---
+
+### Ordering
+
+<ParamField query="order" type="string">
+  Field name to order results by. Prefix with `-` for descending order.
+
+  <Tabs>
+    <Tab title="Ascending">
+      ```
+      GET /api/v2/pages/?order=title
+      ```
+    </Tab>
+    <Tab title="Descending">
+      ```
+      GET /api/v2/pages/?order=-title
+      ```
+    </Tab>
+    <Tab title="Multiple fields">
+      ```
+      GET /api/v2/pages/?order=title,-slug
+      ```
+      Orders by `title` ascending, then `slug` descending for ties.
+    </Tab>
+    <Tab title="Random">
+      ```
+      GET /api/v2/pages/?order=random
+      ```
+      Returns results in a random order. Cannot be combined with `?offset`.
+    </Tab>
+  </Tabs>
+
+  <Note>Ordering is case-sensitive. Lowercase letters sort after uppercase letters in ascending order.</Note>
+</ParamField>
+
+---
+
+### Search
+
+<ParamField query="search" type="string">
+  Performs a full-text search. The query is split into terms (by word boundary) and each term is normalised (lowercased and unaccented).
+
+  ```
+  GET /api/v2/pages/?search=James+Joyce
+  ```
+</ParamField>
+
+<ParamField query="search_operator" type="string">
+  Controls how multiple search terms are combined. Accepted values:
+
+  - `and` — all terms must be present in each result
+  - `or` — at least one term must be present
+
+  The default depends on the search backend: `or` for Elasticsearch (supports ranking), `and` for the database backend.
+
+  ```
+  GET /api/v2/pages/?search=James+Joyce&order=-first_published_at&search_operator=and
+  ```
+</ParamField>
+
+---
+
+### Exact-match field filters
+
+Any database field can be used as an exact-match filter by passing it as a query parameter:
+
+```
+GET /api/v2/pages/?slug=about
+GET /api/v2/pages/?show_in_menus=true
+```
+
+Boolean values accept `true` and `false` (lowercase strings).
+
+---
+
+### Tree position filters (pages only)
+
+<ParamField query="child_of" type="integer">
+  Filters to direct children of the page with the given ID. Pass `root` to use the site's root page.
+
+  ```
+  GET /api/v2/pages/?child_of=2&show_in_menus=true
+  ```
+</ParamField>
+
+<ParamField query="ancestor_of" type="integer">
+  Filters to ancestors (parent, grandparent, etc.) of the page with the given ID, down to the site root. Useful for building breadcrumb trails.
+
+  ```
+  GET /api/v2/pages/?ancestor_of=42&type=blog.BlogIndexPage
+  ```
+</ParamField>
+
+<ParamField query="descendant_of" type="integer">
+  Filters to all descendants (children, grandchildren, etc.) of the page with the given ID.
+
+  ```
+  GET /api/v2/pages/?descendant_of=2
+  ```
+</ParamField>
+
+---
+
+### Site filter (pages only)
+
+<ParamField query="site" type="string">
+  Filters to pages belonging to a specific site, identified by its configured hostname. Include a port number if multiple sites share the same hostname.
+
+  ```
+  GET /api/v2/pages/?site=demo-site.local
+  GET /api/v2/pages/?site=demo-site.local:8080
+  ```
+</ParamField>
+
+---
+
+### Internationalisation filters (pages only)
+
+These filters are only available when `WAGTAIL_I18N_ENABLED = True` in settings.
+
+<ParamField query="locale" type="string">
+  Filters to pages in the specified locale (BCP 47 format).
+
+  ```
+  GET /api/v2/pages/?locale=en-us
+  ```
+</ParamField>
+
+<ParamField query="translation_of" type="integer">
+  Filters to pages that are translations of the page with the given ID.
+
+  ```
+  GET /api/v2/pages/?translation_of=10
+  ```
+</ParamField>
+
+---
+
+## Response format reference
+
+### Listing response
+
+```json
+{
+    "meta": {
+        "total_count": 50
+    },
+    "items": [ ... ]
+}
+```
+
+<ResponseField name="meta.total_count" type="number">
+  Total number of matching results, irrespective of pagination.
+</ResponseField>
+
+<ResponseField name="items" type="array">
+  Array of result objects for the current page of results.
+</ResponseField>
+
+### Error responses
+
+<ResponseField name="400 Bad Request" type="object">
+  Returned when an unknown query parameter or invalid `fields` value is given.
+
+  ```json
+  { "message": "query parameter is not an operation or a recognised field: foo" }
+  ```
+</ResponseField>
+
+<ResponseField name="404 Not Found" type="object">
+  Returned when a detail view object does not exist.
+
+  ```json
+  { "message": "not found" }
+  ```
+</ResponseField>

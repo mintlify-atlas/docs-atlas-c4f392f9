@@ -1,0 +1,288 @@
+---
+title: "Management commands"
+description: "Reference for all Wagtail Django management commands. Run these with manage.py to rebuild search indexes, purge revisions, regenerate image renditions, and more."
+---
+
+All Wagtail management commands are run with Django's `manage.py`:
+
+```bash
+python manage.py <command> [options]
+```
+
+---
+
+## Content publishing
+
+### `publish_scheduled`
+
+Publish, update, or unpublish objects that have had those actions scheduled by an editor.
+
+```bash
+./manage.py publish_scheduled [--dryrun]
+```
+
+| Option | Description |
+|---|---|
+| `--dryrun` | Preview which objects would be published/unpublished/expired without making any changes. |
+
+<Tip>
+Run this command at least once per hour via a cron job or task scheduler to ensure scheduled content goes live on time.
+</Tip>
+
+---
+
+## Search index
+
+### `update_index`
+
+Rebuild the search index from scratch. All indexed content is re-added to the search backend.
+
+```bash
+./manage.py update_index [--backend <backend_name>] [--chunk_size <n>] [--schema-only] [--verbosity 0]
+```
+
+<AccordionGroup>
+  <Accordion title="Options">
+    | Option | Description |
+    |---|---|
+    | `--backend <name>` | Update only the named backend from `WAGTAILSEARCH_BACKENDS`. Defaults to rebuilding all backends. |
+    | `--chunk_size <n>` | Number of objects to index per batch (default: `1000`). Reduce for large documents. |
+    | `--schema-only` | Update the index schema without indexing any data. |
+    | `--verbosity 0` | Suppress all console output. Any value above `0` produces the default logs. |
+  </Accordion>
+  <Accordion title="When to run">
+    Run `update_index`:
+
+    - Weekly as a scheduled task
+    - After bulk-importing pages via a script
+    - After changing models or search configuration
+
+    <Warning>
+    Search results may be incomplete while `update_index` is running. Schedule it during off-peak hours.
+    </Warning>
+  </Accordion>
+  <Accordion title="Examples">
+    ```bash
+    # Rebuild all backends
+    ./manage.py update_index
+
+    # Rebuild only the default backend
+    ./manage.py update_index --backend default
+
+    # Update schema only (no data)
+    ./manage.py update_index --schema-only
+
+    # Silent run (no output)
+    ./manage.py update_index --verbosity 0
+    ```
+  </Accordion>
+</AccordionGroup>
+
+---
+
+### `wagtail_update_index`
+
+An alias for `update_index`. Use this when another installed package (such as [Haystack](https://haystacksearch.org/)) provides its own `update_index` command.
+
+```bash
+./manage.py wagtail_update_index
+```
+
+<Note>
+If both Wagtail and another package provide `update_index`, place that package above `wagtail.search` in `INSTALLED_APPS` so its command takes precedence. Then use `wagtail_update_index` to run Wagtail's version.
+</Note>
+
+---
+
+## Revisions
+
+### `purge_revisions`
+
+Delete old page and snippet revisions that are no longer needed. Revisions that are in moderation, live, approved-to-go-live, or the latest revision for their object are preserved.
+
+```bash
+./manage.py purge_revisions [--days <n>] [--pages] [--non-pages]
+```
+
+<AccordionGroup>
+  <Accordion title="Options">
+    | Option | Description |
+    |---|---|
+    | `--days <n>` | Only delete revisions older than `n` days. |
+    | `--pages` | Only delete revisions of page models. |
+    | `--non-pages` | Only delete revisions of non-page models. |
+  </Accordion>
+  <Accordion title="Notes">
+    - If both `--pages` and `--non-pages` are supplied (or neither), revisions of all models are deleted.
+    - To protect a specific revision from deletion, reference it from a model using `ForeignKey` with `on_delete=models.PROTECT`.
+  </Accordion>
+  <Accordion title="Examples">
+    ```bash
+    # Delete all purgeable revisions
+    ./manage.py purge_revisions
+
+    # Delete revisions older than 30 days
+    ./manage.py purge_revisions --days 30
+
+    # Delete only page revisions
+    ./manage.py purge_revisions --pages
+
+    # Delete only non-page (snippet) revisions older than 7 days
+    ./manage.py purge_revisions --non-pages --days 7
+    ```
+  </Accordion>
+</AccordionGroup>
+
+---
+
+## Images
+
+### `wagtail_update_image_renditions`
+
+Regenerate image renditions. Useful after deploying to a server where renditions have not been generated, or after changing image rendition behavior.
+
+```bash
+./manage.py wagtail_update_image_renditions [--purge-only] [--chunk-size <n>]
+```
+
+<AccordionGroup>
+  <Accordion title="Options">
+    | Option | Description |
+    |---|---|
+    | `--purge-only` | Delete all existing renditions without regenerating them. Renditions are regenerated on next request. |
+    | `--chunk-size <n>` | Number of renditions to process per batch (default: `50`). |
+  </Accordion>
+  <Accordion title="Notes">
+    This command does not remove unused rendition image files from storage. To remove orphaned files, delete them manually (e.g. `rm -rf`) before running the command to regenerate them.
+  </Accordion>
+  <Accordion title="Examples">
+    ```bash
+    # Regenerate all renditions
+    ./manage.py wagtail_update_image_renditions
+
+    # Purge all renditions without regenerating
+    ./manage.py wagtail_update_image_renditions --purge-only
+    ```
+  </Accordion>
+</AccordionGroup>
+
+---
+
+## References index
+
+### `rebuild_references_index`
+
+Populate and update the cross-reference tracking table used for usage reports on images, documents, and snippets.
+
+```bash
+./manage.py rebuild_references_index [--verbosity 0]
+```
+
+This table is updated automatically when objects are saved, but running this command periodically ensures data consistency.
+
+```bash
+# Silent run
+./manage.py rebuild_references_index --verbosity 0
+```
+
+---
+
+### `show_references_index`
+
+Display a summary of the references index contents, grouped by model type.
+
+```bash
+./manage.py show_references_index
+```
+
+Use this to identify which models are being tracked without rebuilding the index.
+
+---
+
+## Page tree
+
+### `fixtree`
+
+Scan the page tree for structural errors and attempt to repair them.
+
+```bash
+./manage.py fixtree
+```
+
+---
+
+### `move_pages`
+
+Move all child pages from one section of the tree to another.
+
+```bash
+./manage.py move_pages <from_id> <to_id>
+```
+
+<AccordionGroup>
+  <Accordion title="Arguments">
+    <ParamField path="from_id" type="int" required>
+      ID of the source page. All direct children of this page will be moved. After the operation, this page will have no children.
+    </ParamField>
+    <ParamField path="to_id" type="int" required>
+      ID of the destination page. All moved pages will become children of this page.
+    </ParamField>
+  </Accordion>
+  <Accordion title="Example">
+    ```bash
+    # Move all children of page 5 to be children of page 12
+    ./manage.py move_pages 5 12
+    ```
+  </Accordion>
+</AccordionGroup>
+
+---
+
+## Cache
+
+### `purge_embeds`
+
+Delete all cached embed objects from the database. Subsequent embed usage will re-fetch from the provider.
+
+```bash
+./manage.py purge_embeds
+```
+
+<Tip>
+Run this command after changing embed settings or if an embed provider changes its policies, to ensure cached data does not serve stale responses.
+</Tip>
+
+---
+
+## Database migrations
+
+### `convert_mariadb_uuids`
+
+Migrate UUID data from `CHAR`-based storage (used in Django versions before 5.0 or MariaDB versions before 10.7) to MariaDB's native UUID type.
+
+```bash
+./manage.py convert_mariadb_uuids
+```
+
+<Warning>
+This command must be run exactly once when upgrading to Django 5.0 with MariaDB 10.7 from any earlier combination. Sites created fresh under Django 5.0+ and MariaDB 10.7+ do not need this command.
+</Warning>
+
+---
+
+## Project scaffolding
+
+### `start`
+
+Create a new Wagtail project from a template. This is a `wagtail` CLI command, not a `manage.py` command.
+
+```bash
+wagtail start <project_name> [--template <path>]
+```
+
+```bash
+# Create a new project named mysite
+wagtail start mysite
+```
+
+See the project templates documentation for details on using custom templates.

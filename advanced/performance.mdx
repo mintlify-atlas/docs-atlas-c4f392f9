@@ -1,0 +1,242 @@
+---
+title: "Performance"
+description: "Caching strategies, image rendition optimisation, database query tuning, Elasticsearch search, and static file serving for high-traffic Wagtail sites."
+---
+
+Wagtail is designed for speed in both the editor interface and the front end. The defaults are intentionally minimal to keep the initial setup simple, but a number of settings can be tuned for production workloads.
+
+---
+
+## Caching
+
+### Redis backend
+
+Redis is the recommended cache backend — it is fast, persistent, and supports cache invalidation hooks used by Wagtail's frontend cache purging.
+
+Install Redis and add `django-redis` to your dependencies, then configure it as the default cache:
+
+```python
+CACHES = {
+    'default': {
+        'BACKEND': 'django_redis.cache.RedisCache',
+        'LOCATION': 'redis://127.0.0.1:6379/dbname',
+        'OPTIONS': {
+            'CLIENT_CLASS': 'django_redis.client.DefaultClient',
+        }
+    }
+}
+```
+
+### Image rendition cache
+
+Image renditions (resized/cropped versions of uploaded images) are cached separately. You can configure a dedicated `renditions` cache backend with its own timeout and eviction policy:
+
+```python
+CACHES = {
+    'default': { ... },
+    'renditions': {
+        'BACKEND': 'django.core.cache.backends.memcached.MemcachedCache',
+        'LOCATION': '127.0.0.1:11211',
+        'TIMEOUT': 600,
+        'OPTIONS': {
+            'MAX_ENTRIES': 1000
+        }
+    }
+}
+```
+
+### Template fragment caching
+
+Using Django's built-in `{% cache %}` tag directly in Wagtail templates can expose draft/preview content to end users. Use Wagtail's safe alternatives instead:
+
+- `{% wagtailcache %}` — safe drop-in for `{% cache %}`.
+- `{% wagtailpagecache %}` — caches per-page, automatically invalidated when the page changes.
+
+### Page cache key
+
+When you need a stable cache key that reflects an entire page's current state, use `Page.cache_key`:
+
+```python
+from django.core.cache import cache
+
+result = page.expensive_operation()
+cache.set("expensive_result_" + page.cache_key, result, 3600)
+
+# Later...
+cache.get("expensive_result_" + page.cache_key)
+```
+
+To include additional model fields in the cache key, override `get_cache_key_components`:
+
+```python
+def get_cache_key_components(self):
+    components = super().get_cache_key_components()
+    components.append(self.external_slug)
+    return components
+```
+
+<Warning>
+Manually updating a page (without saving a revision) may not change its `cache_key`. To guarantee a key change, save the changes as a `Revision` and then publish it.
+</Warning>
+
+---
+
+## Frontend cache invalidation
+
+Sites behind a CDN (Varnish, Cloudflare, CloudFront, Squid, etc.) can go stale after content updates. Wagtail integrates with these services to automatically purge cached pages when content changes.
+
+If you have multiple CDN backends for different hostnames, set the `HOSTNAMES` key on each backend to avoid unnecessary purge requests:
+
+```python
+WAGTAILFRONTENDCACHE = {
+    'cloudflare': {
+        'BACKEND': 'wagtail.contrib.frontend_cache.backends.CloudflareBackend',
+        'EMAIL': 'your@email.com',
+        'TOKEN': 'your-cloudflare-token',
+        'ZONEID': 'your-zone-id',
+        'HOSTNAMES': ['www.example.com'],
+    },
+}
+```
+
+---
+
+## Image performance
+
+### Image serve view and `{% image_url %}`
+
+Instead of generating renditions during the page request, use the image serve view and the `{% image_url %}` tag. This defers rendition creation to a separate HTTP request, which dramatically speeds up pages with many images:
+
+```html
+<meta property="og:image" content="{% image_url page.hero_image width-600 %}" />
+```
+
+If an image is too large for Willow to process (controlled by `WAGTAILIMAGES_MAX_IMAGE_PIXELS`), the rendition will simply be missing rather than crashing the entire page load.
+
+### Prefetching renditions
+
+When rendering a list of pages or objects, prefetch all needed renditions in a single extra query:
+
+```python
+from wagtail.images import get_image_model
+
+Image = get_image_model()
+
+# Prefetch 'width-400' and 'fill-300x200' renditions for all images in one query
+images = Image.objects.prefetch_renditions('width-400', 'fill-300x200')
+```
+
+For long lists or pages using multiple rendition sizes per item, this can provide a significant performance boost.
+
+### Lazy loading images
+
+Lazy loading defers off-screen image loads so the rest of the page renders first. Configure it site-wide via `WAGTAILIMAGES_FORMAT_CONVERSIONS` or per-image with the `loading` attribute. Wagtail already applies lazy loading automatically for images in the admin interface.
+
+---
+
+## Page URL resolution
+
+`Page.get_url()` and `Page.get_full_url()` accept optional `request` and `current_site` arguments. Providing these reuses site-level URL information already attached to the request, reducing cache or database hits significantly in navigation menus and page-content links:
+
+```python
+# In a template context processor or view
+url = page.get_url(request=request)
+full_url = page.get_full_url(request=request)
+```
+
+When using the `{% pageurl %}` or `{% fullpageurl %}` template tags, `request` is passed automatically — no extra work needed.
+
+---
+
+## Search with Elasticsearch
+
+Wagtail supports Elasticsearch for both the admin search interface and front-end site search. It is faster and more capable than the default database backend for full-text search.
+
+<Tabs>
+  <Tab title="Elasticsearch 7">
+    ```python
+    WAGTAILSEARCH_BACKENDS = {
+        'default': {
+            'BACKEND': 'wagtail.search.backends.elasticsearch7',
+            'URLS': ['http://localhost:9200'],
+            'INDEX': 'wagtail',
+            'TIMEOUT': 5,
+            'OPTIONS': {},
+            'INDEX_SETTINGS': {},
+        }
+    }
+    ```
+  </Tab>
+  <Tab title="Elasticsearch 8">
+    ```python
+    WAGTAILSEARCH_BACKENDS = {
+        'default': {
+            'BACKEND': 'wagtail.search.backends.elasticsearch8',
+            'URLS': ['http://localhost:9200'],
+            'INDEX': 'wagtail',
+            'TIMEOUT': 5,
+        }
+    }
+    ```
+  </Tab>
+  <Tab title="Database fallback">
+    ```python
+    # Default — no configuration needed
+    WAGTAILSEARCH_BACKENDS = {
+        'default': {
+            'BACKEND': 'wagtail.search.backends.database',
+        }
+    }
+    ```
+  </Tab>
+</Tabs>
+
+<Tip>
+Hosted Elasticsearch services such as [Searchly](https://www.searchly.com/) remove the need to manage your own cluster.
+</Tip>
+
+After configuring Elasticsearch, rebuild the search index:
+
+```bash
+python manage.py update_index
+```
+
+---
+
+## Database
+
+Wagtail is tested on PostgreSQL, SQLite, MySQL, and MariaDB. **PostgreSQL is recommended for production** due to its performance, robustness, and support for advanced query features used by Wagtail.
+
+### `select_related` and `prefetch_related`
+
+Page querysets can trigger many database queries when traversing foreign keys or reverse relations. Use Django's standard query optimisation techniques:
+
+```python
+# Avoid N+1 queries when rendering a list of blog posts with their authors
+BlogPage.objects.live().select_related('owner').prefetch_related('tags')
+```
+
+Because Wagtail pages use multi-table inheritance, `.specific()` always generates at least one extra query per page type. Where performance matters, restrict your queryset to a single page type or use `defer()`/`only()` to limit the fields fetched.
+
+---
+
+## Static file serving
+
+Use [WhiteNoise](https://whitenoise.readthedocs.io/) to serve compressed, cache-busted static files directly from your Django/WSGI process without a separate static file server:
+
+```python
+# settings/production.py
+
+MIDDLEWARE.append("whitenoise.middleware.WhiteNoiseMiddleware")
+STORAGES["staticfiles"]["BACKEND"] = (
+    "whitenoise.storage.CompressedManifestStaticFilesStorage"
+)
+```
+
+For media files (user uploads), use an object storage service such as Amazon S3 or Backblaze B2 via `django-storages`. See the [deployment guide](/advanced/deployment) for a full production configuration example.
+
+---
+
+## Further reading
+
+Wagtail is built on Django. All of Django's [performance recommendations](https://docs.djangoproject.com/en/stable/topics/performance/) apply equally to Wagtail projects.

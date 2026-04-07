@@ -1,0 +1,350 @@
+---
+title: "Content API overview"
+description: "How to enable and configure the Wagtail Content API v2 — the WagtailAPIRouter, endpoint registration, custom fields, authentication, and global settings."
+---
+
+The Wagtail Content API (`wagtail.api.v2`) exposes a read-only, JSON-formatted public API that can be consumed by mobile apps, JavaScript frontends, or any external client. It is built on Django REST Framework.
+
+<Note>
+  You do not need to install Django REST Framework manually. It is already a dependency of Wagtail.
+</Note>
+
+## Enabling the API
+
+### 1. Add the app to `INSTALLED_APPS`
+
+```python
+# settings.py
+INSTALLED_APPS = [
+    # ...
+    'wagtail.api.v2',
+    # ...
+]
+```
+
+Optionally, add `rest_framework` to `INSTALLED_APPS` to enable the browsable API when viewing endpoints in a web browser. It is not required for JSON output.
+
+### 2. Create the router and register endpoints
+
+Create an `api.py` file in your project:
+
+```python
+# myproject/api.py
+from wagtail.api.v2.router import WagtailAPIRouter
+from wagtail.api.v2.views import PagesAPIViewSet
+from wagtail.images.api.v2.views import ImagesAPIViewSet
+from wagtail.documents.api.v2.views import DocumentsAPIViewSet
+
+# "wagtailapi" becomes the URL namespace
+api_router = WagtailAPIRouter('wagtailapi')
+
+api_router.register_endpoint('pages', PagesAPIViewSet)
+api_router.register_endpoint('images', ImagesAPIViewSet)
+api_router.register_endpoint('documents', DocumentsAPIViewSet)
+```
+
+### 3. Register the URLs
+
+```python
+# myproject/urls.py
+from django.urls import path, re_path, include
+from wagtail.urls import wagtail_urls
+from .api import api_router
+
+urlpatterns = [
+    # ...
+    path('api/v2/', include(api_router.urls)),
+    # ...
+    # api_router must appear above the Wagtail page-serving route
+    re_path(r'^', include(wagtail_urls)),
+]
+```
+
+With this configuration:
+- Pages → `/api/v2/pages/`
+- Images → `/api/v2/images/`
+- Documents → `/api/v2/documents/`
+
+---
+
+## `WagtailAPIRouter`
+
+`WagtailAPIRouter` collects multiple endpoint viewsets and provides the URL configuration.
+
+```python
+from wagtail.api.v2.router import WagtailAPIRouter
+
+api_router = WagtailAPIRouter(url_namespace)
+```
+
+<ParamField body="url_namespace" type="str" required>
+  The Django URL namespace for the entire API. Used when reversing URLs internally (e.g. `'wagtailapi'`).
+</ParamField>
+
+### Methods
+
+<ResponseField name="register_endpoint(name, class_)" type="None">
+  Registers an endpoint viewset under the given name. The name becomes the URL prefix for that endpoint (e.g. `'pages'` → `/api/v2/pages/`).
+</ResponseField>
+
+<ResponseField name="get_model_endpoint(model)" type="tuple | None">
+  Returns a `(name, endpoint_class)` tuple for the endpoint that represents the given model, or `None` if no endpoint is found.
+</ResponseField>
+
+<ResponseField name="get_model_listing_urlpath(model)" type="str | None">
+  Returns the URL path to the listing view for the given model. Returns `None` if the model has no registered endpoint.
+</ResponseField>
+
+<ResponseField name="get_object_detail_urlpath(model, pk)" type="str | None">
+  Returns the URL path to the detail view for a specific object. Returns `None` if the model has no registered endpoint.
+</ResponseField>
+
+<ResponseField name="urls" type="tuple">
+  Property. Returns `(urlpatterns, app_name, namespace)` — suitable for use with Django's `include()`.
+
+  ```python
+  path('api/v2/', include(api_router.urls)),
+  ```
+</ResponseField>
+
+---
+
+## Built-in endpoint viewsets
+
+| Viewset | Import path | Default endpoint name |
+|---------|-------------|----------------------|
+| `PagesAPIViewSet` | `wagtail.api.v2.views` | `pages` |
+| `ImagesAPIViewSet` | `wagtail.images.api.v2.views` | `images` |
+| `DocumentsAPIViewSet` | `wagtail.documents.api.v2.views` | `documents` |
+| `RedirectsAPIViewSet` | `wagtail.contrib.redirects.api` | `redirects` |
+| `BaseAPIViewSet` | `wagtail.api.v2.views` | (custom) |
+
+---
+
+## Adding custom page fields
+
+Add an `api_fields` list to a page model to expose custom fields:
+
+```python
+# blog/models.py
+from wagtail.api import APIField
+
+class BlogPage(Page):
+    published_date = models.DateTimeField()
+    body = RichTextField()
+    feed_image = models.ForeignKey('wagtailimages.Image', on_delete=models.SET_NULL, null=True)
+
+    api_fields = [
+        APIField('published_date'),
+        APIField('body'),
+        APIField('feed_image'),
+    ]
+```
+
+To access these fields via the API, select the page type with the `?type` parameter:
+
+```
+GET /api/v2/pages/?type=blog.BlogPage&fields=published_date,body
+```
+
+<Note>
+  Only fields explicitly listed in `api_fields` are available. Custom fields are not returned unless the `?type` parameter selects the corresponding model.
+</Note>
+
+### Nested relations
+
+Child models using `ParentalKey` can also expose fields:
+
+```python
+class BlogPageAuthor(Orderable):
+    page = ParentalKey('blog.BlogPage', related_name='authors')
+    name = models.CharField(max_length=255)
+
+    api_fields = [APIField('name')]
+
+class BlogPage(Page):
+    api_fields = [
+        APIField('authors'),  # nests BlogPageAuthor objects
+    ]
+```
+
+---
+
+## Custom serializers
+
+Override the serializer for any field using the `serializer` keyword on `APIField`:
+
+```python
+from rest_framework.fields import DateField
+
+class BlogPage(Page):
+    api_fields = [
+        APIField('published_date', serializer=DateField(format='%A %d %B %Y')),
+    ]
+```
+
+Use the DRF `source` argument to expose a field under a different API name:
+
+```python
+api_fields = [
+    APIField('published_date'),
+    APIField('published_date_display', serializer=DateField(format='%A %d %B %Y', source='published_date')),
+]
+```
+
+### Rich text serialization
+
+By default, rich text is serialized in Wagtail's internal storage format. To serve rendered HTML:
+
+```python
+from rest_framework.fields import CharField
+from wagtail.rich_text import expand_db_html
+
+class RichTextSerializer(CharField):
+    def to_representation(self, instance):
+        representation = super().to_representation(instance)
+        return expand_db_html(representation)
+
+class BlogPage(Page):
+    api_fields = [
+        APIField('body', serializer=RichTextSerializer()),
+    ]
+```
+
+### Image renditions
+
+Use `ImageRenditionField` to include pre-rendered image URLs:
+
+```python
+from wagtail.api import APIField
+from wagtail.images.api.fields import ImageRenditionField
+
+class BlogPage(Page):
+    api_fields = [
+        APIField('feed_image'),
+        APIField('feed_image_thumbnail', serializer=ImageRenditionField('fill-100x100', source='feed_image')),
+    ]
+```
+
+Common filter specs:
+
+```python
+ImageRenditionField('fill-300x300', source='image')     # square crop
+ImageRenditionField('max-800x600', source='image')      # max dimensions, preserve aspect ratio
+ImageRenditionField('width-1200', source='image')       # exact width
+ImageRenditionField('fill-200x200|jpegquality-60', source='image')  # chained ops
+```
+
+---
+
+## Customising viewsets
+
+### Changing the renderer
+
+```python
+from rest_framework.renderers import JSONRenderer
+from wagtail.api.v2.views import PagesAPIViewSet
+
+class CustomPagesAPIViewSet(PagesAPIViewSet):
+    renderer_classes = [JSONRenderer]
+    name = "pages"
+
+api_router.register_endpoint("pages", CustomPagesAPIViewSet)
+```
+
+### Filtering to a specific model
+
+```python
+class PostPagesAPIViewSet(PagesAPIViewSet):
+    model = models.BlogPage
+
+api_router.register_endpoint("posts", PostPagesAPIViewSet)
+```
+
+### Controlling default fields
+
+Use `body_fields` / `meta_fields` to control top-level response fields. Use `nested_default_fields` to control which fields appear when the model is used as a nested/related item:
+
+```python
+class CustomFieldsAPIViewSet(PagesAPIViewSet):
+    nested_default_fields = PagesAPIViewSet.nested_default_fields + ["seo_title"]
+    name = "pages"
+
+api_router.register_endpoint("pages", CustomFieldsAPIViewSet)
+```
+
+---
+
+## Authentication
+
+Protect an endpoint using Django REST Framework's authentication classes:
+
+```python
+from rest_framework.permissions import IsAuthenticated
+
+class CustomPagesAPIViewSet(PagesAPIViewSet):
+    name = "pages"
+    permission_classes = (IsAuthenticated,)
+
+api_router.register_endpoint("pages", CustomPagesAPIViewSet)
+```
+
+Add token authentication to settings:
+
+```python
+# settings.py
+INSTALLED_APPS = [
+    # ...
+    'rest_framework.authtoken',
+]
+
+REST_FRAMEWORK = {
+    "DEFAULT_AUTHENTICATION_CLASSES": [
+        "rest_framework.authentication.TokenAuthentication"
+    ],
+}
+```
+
+Run migrations after adding `rest_framework.authtoken`. Generate tokens with:
+
+```bash
+python manage.py drf_create_token <username>
+```
+
+Clients then pass the `Authorization` header:
+
+```
+Authorization: Token exampleSecretToken123xyz
+```
+
+<Warning>
+  When using `TokenAuthentication` in production, serve your API over HTTPS only.
+</Warning>
+
+---
+
+## Global settings
+
+### `WAGTAILAPI_BASE_URL`
+
+The base URL of the site (e.g. `https://www.example.com`). Required when using the `wagtailfrontendcache` module for cache invalidation. Also used when generating absolute URLs to document files.
+
+```python
+WAGTAILAPI_BASE_URL = 'https://www.example.com'
+```
+
+### `WAGTAILAPI_SEARCH_ENABLED`
+
+Default: `True`. Set to `False` to disable full-text search across all endpoints.
+
+```python
+WAGTAILAPI_SEARCH_ENABLED = False
+```
+
+### `WAGTAILAPI_LIMIT_MAX`
+
+Default: `20`. Maximum number of results a client can request at once. Set to `None` to remove the limit.
+
+```python
+WAGTAILAPI_LIMIT_MAX = 100  # or None for no limit
+```

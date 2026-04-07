@@ -1,0 +1,658 @@
+---
+title: "StreamField block types"
+description: "Reference for all built-in Wagtail StreamField block types — field blocks, structural blocks, and chooser blocks — with constructor parameters and template rendering."
+---
+
+`StreamField` blocks live in `wagtail.blocks` (and some in app-specific modules). Use them to define the content structure of a `StreamField`.
+
+```python
+from wagtail.blocks import CharBlock, RichTextBlock, StructBlock
+from wagtail.fields import StreamField
+```
+
+<Note>
+  Blocks are only valid inside a `StreamField`. They cannot replace Django model fields.
+</Note>
+
+## `StreamField`
+
+```python
+from wagtail.fields import StreamField
+
+body = StreamField([
+    ('heading', blocks.CharBlock(form_classname="title")),
+    ('paragraph', blocks.RichTextBlock()),
+    ('image', ImageBlock()),
+], block_counts={
+    'heading': {'min_num': 1},
+    'image': {'max_num': 5},
+})
+```
+
+<ParamField body="block_types" type="list[tuple] | StreamBlock" required>
+  A list of `(name, block_definition)` tuples, or a `StreamBlock` instance.
+</ParamField>
+
+<ParamField body="blank" type="bool" default="False">
+  When `False`, at least one block must be provided for the field to be considered valid.
+</ParamField>
+
+<ParamField body="min_num" type="int | None">
+  Minimum number of sub-blocks that the stream must have.
+</ParamField>
+
+<ParamField body="max_num" type="int | None">
+  Maximum number of sub-blocks that the stream may have.
+</ParamField>
+
+<ParamField body="block_counts" type="dict">
+  Per-block-type min/max counts. Maps block names to dicts with optional `min_num` and `max_num` keys.
+</ParamField>
+
+<ParamField body="collapsed" type="bool" default="False">
+  When `True`, all blocks are initially collapsed in the editor.
+</ParamField>
+
+---
+
+## Common block options
+
+All block definitions accept these keyword arguments (or `Meta` class attributes):
+
+| Option | Description |
+|--------|-------------|
+| `default` | Default value (or callable) for a new empty block. |
+| `label` | Display label in the editor. Defaults to a prettified version of the block name. |
+| `icon` | Icon name to display for this block type in the editor. |
+| `template` | Path to a Django template used to render this block on the front end. |
+| `group` | Group name; blocks with the same group are shown together in the picker. |
+| `preview_value` | Placeholder value (or callable) used to render the block preview. |
+| `preview_template` | Template used to render the block preview. |
+| `description` | Description of the block shown to editors. |
+
+---
+
+## Field block types
+
+### `CharBlock`
+
+A single-line text input.
+
+```python
+from wagtail.blocks import CharBlock
+
+blocks.CharBlock(
+    required=True,
+    max_length=255,
+    min_length=0,
+    help_text="",
+    search_index=True,
+    validators=[],
+    form_classname="",
+    form_attrs={},
+)
+```
+
+<ParamField body="required" type="bool" default="True">
+  If `True`, the field cannot be left blank.
+</ParamField>
+<ParamField body="max_length" type="int | None">Maximum allowed character count.</ParamField>
+<ParamField body="min_length" type="int | None">Minimum allowed character count.</ParamField>
+<ParamField body="help_text" type="str">Help text displayed alongside the field.</ParamField>
+<ParamField body="search_index" type="bool" default="True">
+  Set to `False` to exclude this block's content from search indexing.
+</ParamField>
+<ParamField body="validators" type="list">List of Django validator callables.</ParamField>
+<ParamField body="form_classname" type="str">Added to the form field's `class` attribute.</ParamField>
+<ParamField body="form_attrs" type="dict">Additional HTML attributes on the form field wrapper.</ParamField>
+
+---
+
+### `TextBlock`
+
+A multi-line text input.
+
+```python
+blocks.TextBlock(required=True, rows=1, max_length=None, min_length=None)
+```
+
+Accepts the same parameters as `CharBlock`, plus:
+
+<ParamField body="rows" type="int" default="1">Number of rows for the textarea.</ParamField>
+
+---
+
+### `EmailBlock`
+
+A single-line input that validates the value is a valid email address.
+
+```python
+blocks.EmailBlock(required=True, help_text="", validators=[], form_classname="")
+```
+
+<ParamField body="required" type="bool" default="True">Field cannot be blank.</ParamField>
+<ParamField body="help_text" type="str">Help text displayed alongside the field.</ParamField>
+<ParamField body="validators" type="list">List of Django validator callables.</ParamField>
+
+---
+
+### `IntegerBlock`
+
+A single-line input that validates the value is a valid whole number.
+
+```python
+blocks.IntegerBlock(required=True, max_value=None, min_value=None, help_text="")
+```
+
+<ParamField body="max_value" type="int | None">Maximum allowed numeric value.</ParamField>
+<ParamField body="min_value" type="int | None">Minimum allowed numeric value.</ParamField>
+
+---
+
+### `FloatBlock`
+
+A single-line input that validates the value is a valid floating point number.
+
+```python
+blocks.FloatBlock(required=True, max_value=None, min_value=None, help_text="")
+```
+
+<ParamField body="max_value" type="float | None">Maximum allowed value.</ParamField>
+<ParamField body="min_value" type="float | None">Minimum allowed value.</ParamField>
+
+---
+
+### `DecimalBlock`
+
+A single-line input that validates the value is a valid decimal number.
+
+```python
+blocks.DecimalBlock(
+    required=True,
+    max_value=None,
+    min_value=None,
+    max_digits=None,
+    decimal_places=None,
+    help_text="",
+)
+```
+
+<ParamField body="max_digits" type="int | None">
+  Maximum total digits. Must be >= `decimal_places`.
+</ParamField>
+<ParamField body="decimal_places" type="int | None">Number of decimal places to store.</ParamField>
+
+---
+
+### `RegexBlock`
+
+A single-line text input that validates a string against a regular expression. The `regex` argument is required.
+
+```python
+blocks.RegexBlock(
+    regex=r'^[0-9]{3}$',
+    error_messages={'invalid': "Not a valid library card number."},
+    required=True,
+    max_length=None,
+    min_length=None,
+    help_text="",
+)
+```
+
+<ParamField body="regex" type="str" required>Regular expression to validate against.</ParamField>
+<ParamField body="error_messages" type="dict">
+  Dictionary with optional keys `required` and `invalid` for customising error messages.
+</ParamField>
+
+---
+
+### `URLBlock`
+
+A single-line input that validates the value is a valid URL.
+
+```python
+blocks.URLBlock(required=True, max_length=None, min_length=None, help_text="")
+```
+
+---
+
+### `BooleanBlock`
+
+A checkbox.
+
+```python
+blocks.BooleanBlock(required=True, help_text="")
+```
+
+<ParamField body="required" type="bool" default="True">
+  When `True`, the checkbox must be ticked. To allow an unticked checkbox, set `required=False`.
+</ParamField>
+
+---
+
+### `DateBlock`
+
+A date picker.
+
+```python
+blocks.DateBlock(format=None, required=True, help_text="")
+```
+
+<ParamField body="format" type="str | None">
+  Date format string. Must be one of the formats in Django's `DATE_INPUT_FORMATS` setting. Defaults to `WAGTAIL_DATE_FORMAT` or `"%Y-%m-%d"`.
+</ParamField>
+
+---
+
+### `TimeBlock`
+
+A time picker.
+
+```python
+blocks.TimeBlock(format=None, required=True, help_text="")
+```
+
+<ParamField body="format" type="str | None">
+  Time format string. Must be one of the formats in Django's `TIME_INPUT_FORMATS` setting. Defaults to `WAGTAIL_TIME_FORMAT` or `"%H:%M"`.
+</ParamField>
+
+---
+
+### `DateTimeBlock`
+
+A combined date/time picker.
+
+```python
+blocks.DateTimeBlock(format=None, required=True, help_text="")
+```
+
+<ParamField body="format" type="str | None">
+  Date/time format. Must be in Django's `DATETIME_INPUT_FORMATS`. Defaults to `WAGTAIL_DATETIME_FORMAT` or `"%Y-%m-%d %H:%M"`.
+</ParamField>
+
+---
+
+### `RichTextBlock`
+
+A WYSIWYG rich text editor with support for bold, italic, links, images, and more.
+
+```python
+blocks.RichTextBlock(
+    editor='default',
+    features=None,
+    required=True,
+    max_length=None,
+    min_length=None,
+    search_index=True,
+    help_text="",
+)
+```
+
+<ParamField body="editor" type="str" default="'default'">
+  Rich text editor to use. Configured via `WAGTAILADMIN_RICH_TEXT_EDITORS` in settings.
+</ParamField>
+<ParamField body="features" type="list[str] | None">
+  Restricts the set of rich text features available. When `None`, all default features are enabled.
+</ParamField>
+<ParamField body="max_length" type="int | None">
+  Maximum allowed length counting only text content (not HTML markup or embedded items).
+</ParamField>
+<ParamField body="min_length" type="int | None">
+  Minimum allowed length counting only text content.
+</ParamField>
+
+<Note>
+  In templates, use `{{ value|richtext }}` to render a `RichTextBlock` value. The block's default template also does this automatically.
+</Note>
+
+---
+
+### `RawHTMLBlock`
+
+A text area for entering raw HTML rendered unescaped in the page output.
+
+```python
+blocks.RawHTMLBlock(required=True, max_length=None, min_length=None, help_text="")
+```
+
+<Warning>
+  `RawHTMLBlock` allows editors to insert arbitrary scripts. Only use it when your editors are fully trusted. Malicious scripts could allow privilege escalation in the Wagtail admin.
+</Warning>
+
+---
+
+### `BlockQuoteBlock`
+
+A text field whose content is wrapped in an HTML `<blockquote>` tag.
+
+```python
+blocks.BlockQuoteBlock(required=True, max_length=None, min_length=None, help_text="")
+```
+
+---
+
+### `ChoiceBlock`
+
+A dropdown select box for choosing one item from a list of choices.
+
+```python
+blocks.ChoiceBlock(
+    choices=[('tea', 'Tea'), ('coffee', 'Coffee')],
+    required=True,
+    help_text="",
+    search_index=True,
+    widget=None,
+    validators=[],
+)
+```
+
+<ParamField body="choices" type="list | callable" required>
+  A list of choices in any format accepted by Django's `Field.choices`, or a callable that returns such a list.
+</ParamField>
+<ParamField body="widget" type="Widget | None">Form widget to render the field with.</ParamField>
+
+`ChoiceBlock` can be subclassed to define a reusable block with a fixed list of choices:
+
+```python
+class DrinksChoiceBlock(blocks.ChoiceBlock):
+    choices = [
+        ('tea', 'Tea'),
+        ('coffee', 'Coffee'),
+    ]
+
+    class Meta:
+        icon = 'cup'
+```
+
+---
+
+## Chooser block types
+
+### `PageChooserBlock`
+
+A control for selecting a page using Wagtail's page browser.
+
+```python
+from wagtail.blocks import PageChooserBlock
+
+blocks.PageChooserBlock(
+    required=True,
+    page_type=None,
+    can_choose_root=False,
+)
+```
+
+<ParamField body="page_type" type="str | type | list | None">
+  Restricts choices to one or more specific page types. Can be a model class, a dotted model name string (e.g. `'blog.BlogPage'`), or a list/tuple of these.
+</ParamField>
+<ParamField body="can_choose_root" type="bool" default="False">
+  When `True`, the editor can choose the tree root as a page.
+</ParamField>
+
+---
+
+### `ImageBlock`
+
+An accessibility-focused control for selecting or uploading an image. Includes provision for alt text and decorative image indication.
+
+```python
+from wagtail.images.blocks import ImageBlock
+
+ImageBlock(required=True)
+```
+
+<Tip>
+  `ImageBlock` is the Wagtail-recommended way to add images to StreamField. It is backwards-compatible with `ImageChooserBlock` — existing `ImageChooserBlock` data is handled automatically and migrated to `ImageBlock` format when the field is resaved.
+</Tip>
+
+---
+
+### `DocumentChooserBlock`
+
+A control that allows the editor to select an existing document or upload a new one.
+
+```python
+from wagtail.documents.blocks import DocumentChooserBlock
+
+DocumentChooserBlock(required=True)
+```
+
+---
+
+### `SnippetChooserBlock`
+
+A control that allows the editor to select a snippet object. Requires the snippet class as the first positional argument.
+
+```python
+from wagtail.snippets.blocks import SnippetChooserBlock
+
+blocks.SnippetChooserBlock(MySnippetModel, required=True)
+```
+
+<ParamField body="snippet_type" type="type" required>
+  The snippet model class to choose from. Passed as the first positional argument.
+</ParamField>
+
+---
+
+### `EmbedBlock`
+
+A field for entering a URL to an embeddable media item (e.g. YouTube video).
+
+```python
+from wagtail.embeds.blocks import EmbedBlock
+
+EmbedBlock(
+    required=True,
+    max_width=None,
+    max_height=None,
+    help_text="",
+)
+```
+
+<ParamField body="max_width" type="int | None">Maximum embed width in pixels, passed to the embed provider.</ParamField>
+<ParamField body="max_height" type="int | None">Maximum embed height in pixels, passed to the embed provider.</ParamField>
+
+---
+
+## Structural block types
+
+### `StaticBlock`
+
+A block with no fields that renders a fixed piece of content. Useful for third-party embed codes or address blocks that do not require editor configuration.
+
+```python
+from wagtail.blocks import StaticBlock
+
+blocks.StaticBlock(
+    admin_text='Latest posts: no configuration needed.',
+    template='latest_posts.html',
+)
+```
+
+<ParamField body="admin_text" type="str | SafeString">
+  Text (or safe HTML) displayed in the admin when this block appears in the stream. Defaults to text derived from the block's `label`.
+</ParamField>
+
+`StaticBlock` can be subclassed for reuse:
+
+```python
+class LatestPostsStaticBlock(blocks.StaticBlock):
+    class Meta:
+        icon = 'user'
+        label = 'Latest posts'
+        admin_text = 'Latest posts: configured elsewhere'
+        template = 'latest_posts.html'
+```
+
+---
+
+### `StructBlock`
+
+A block consisting of a fixed group of named sub-blocks displayed together.
+
+```python
+from wagtail.blocks import StructBlock
+
+blocks.StructBlock([
+    ('first_name', blocks.CharBlock()),
+    ('surname', blocks.CharBlock()),
+    ('biography', blocks.RichTextBlock()),
+])
+```
+
+Or as a subclass for reuse:
+
+```python
+class PersonBlock(blocks.StructBlock):
+    first_name = blocks.CharBlock()
+    surname = blocks.CharBlock()
+    biography = blocks.RichTextBlock()
+
+    class Meta:
+        icon = 'user'
+```
+
+<ParamField body="form_classname" type="str" default="'struct-block'">
+  HTML `class` attribute on the block's root element in the editing interface.
+</ParamField>
+<ParamField body="form_attrs" type="dict">Additional HTML attributes on the root element.</ParamField>
+<ParamField body="form_template" type="str">Path to a Django template to render the block's form.</ParamField>
+<ParamField body="collapsed" type="bool" default="False">
+  When `True` and nested inside another `StructBlock`, this block starts collapsed.
+</ParamField>
+<ParamField body="value_class" type="type">
+  A subclass of `wagtail.blocks.StructValue` to use as the return type.
+</ParamField>
+<ParamField body="search_index" type="bool" default="True">
+  Set to `False` to exclude content from search indexing.
+</ParamField>
+<ParamField body="label_format" type="str">
+  Template string for the collapsed summary label, e.g. `"{surname}, {first_name}"`. Set to `""` to hide the summary.
+</ParamField>
+<ParamField body="form_layout" type="list | BlockGroup">
+  Order and grouping of sub-blocks in the editing interface. Added in Wagtail 7.3.
+</ParamField>
+
+---
+
+### `ListBlock`
+
+A block consisting of many sub-blocks of the same type. Editors can add, remove, and reorder items.
+
+```python
+from wagtail.blocks import ListBlock
+
+blocks.ListBlock(
+    blocks.CharBlock(label="Ingredient"),
+    min_num=None,
+    max_num=None,
+    collapsed=False,
+)
+```
+
+<ParamField body="child_block" type="Block" required>
+  The block type for each item. Passed as the first positional argument. Any block type is valid, including structural types.
+</ParamField>
+<ParamField body="min_num" type="int | None">Minimum number of items the list must have.</ParamField>
+<ParamField body="max_num" type="int | None">Maximum number of items the list may have.</ParamField>
+<ParamField body="collapsed" type="bool" default="False">When `True`, all sub-blocks start collapsed.</ParamField>
+<ParamField body="search_index" type="bool" default="True">Set to `False` to exclude content from search.</ParamField>
+
+---
+
+### `StreamBlock`
+
+A block consisting of a sequence of sub-blocks of different types, mixed and reordered freely. `StreamField` itself uses `StreamBlock` internally.
+
+```python
+from wagtail.blocks import StreamBlock
+
+blocks.StreamBlock([
+    ('image', ImageBlock()),
+    ('quotation', blocks.StructBlock([
+        ('text', blocks.TextBlock()),
+        ('author', blocks.CharBlock()),
+    ])),
+], required=True, max_num=None)
+```
+
+Subclass for reuse:
+
+```python
+class CarouselBlock(blocks.StreamBlock):
+    image = ImageBlock()
+    quotation = blocks.StructBlock([
+        ('text', blocks.TextBlock()),
+        ('author', blocks.CharBlock()),
+    ])
+
+    class Meta:
+        icon = 'cogs'
+```
+
+<ParamField body="required" type="bool" default="True">
+  At least one sub-block must be supplied. Ignored when used as the top-level block of a `StreamField` — the `StreamField.blank` property is used instead.
+</ParamField>
+<ParamField body="min_num" type="int | None">Minimum number of sub-blocks.</ParamField>
+<ParamField body="max_num" type="int | None">Maximum number of sub-blocks.</ParamField>
+<ParamField body="block_counts" type="dict">
+  Per-block-type min/max counts, e.g. `{'video': {'max_num': 2}}`.
+</ParamField>
+<ParamField body="collapsed" type="bool" default="False">All sub-blocks start collapsed.</ParamField>
+<ParamField body="search_index" type="bool" default="True">Set to `False` to exclude content from search.</ParamField>
+
+---
+
+## Template rendering
+
+Each block renders via a template when `{% include_block %}` is used in a page template.
+
+```django
+{# page template #}
+{% load wagtailcore_tags %}
+
+{% for block in page.body %}
+    {% include_block block %}
+{% endfor %}
+```
+
+To specify a custom template for a block, set the `template` option:
+
+```python
+class PersonBlock(blocks.StructBlock):
+    first_name = blocks.CharBlock()
+    surname = blocks.CharBlock()
+
+    class Meta:
+        template = 'blocks/person.html'
+```
+
+Inside the block template, the block value is available as `value`:
+
+```django
+{# blocks/person.html #}
+<div class="person">
+    <h3>{{ value.first_name }} {{ value.surname }}</h3>
+</div>
+```
+
+<Note>
+  For `StreamField` and other custom block types, use the `value` property to access data in templates. Standard Django field access patterns do not apply.
+</Note>
+
+To pass extra context to the template, override `get_context()`:
+
+```python
+class PersonBlock(blocks.StructBlock):
+    first_name = blocks.CharBlock()
+    surname = blocks.CharBlock()
+
+    def get_context(self, value, parent_context=None):
+        context = super().get_context(value, parent_context=parent_context)
+        context['greeting'] = 'Hello'
+        return context
+
+    class Meta:
+        template = 'blocks/person.html'
+```

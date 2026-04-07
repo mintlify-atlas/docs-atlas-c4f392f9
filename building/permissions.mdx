@@ -1,0 +1,226 @@
+---
+title: Permissions
+description: Page-level and collection permissions in Wagtail, custom permission policies, the Permission model, and restricting access in views and templates.
+---
+
+Wagtail extends Django's permission system to support content moderation workflows and multiple teams working on different areas of a site. Permissions are configured through **Settings → Groups** in the Wagtail admin.
+
+<Warning>
+Even with Wagtail's permission system in place, the Wagtail admin should only be accessible to trusted users.
+</Warning>
+
+## Page permissions
+
+Permissions attach to any node in the page tree and propagate downward. For example, granting 'edit' permission on an **Offices** page automatically grants the ability to edit every page beneath it:
+
+```
+MegaCorp/
+    About us
+    Offices/          ← grant 'edit' here…
+        UK            ← …and these are covered automatically
+        France
+        Germany
+```
+
+To grant permissions that apply to every page (present and future), assign them on the **root** page.
+
+### Ownership
+
+When a user creates a page, they become its owner. A user with **Add** permission can edit and delete pages they own, in recognition of the fact that drafting is iterative.
+
+<Note>
+The ability to edit a page implies the ability to delete it. Wagtail does not have a separate 'delete' permission.
+</Note>
+
+### Available permission types
+
+<AccordionGroup>
+  <Accordion title="Add">
+    Grants the ability to create new subpages under this page (subject to page type rules) and to edit or delete pages owned by the current user. Published pages cannot be deleted without **Publish** permission.
+  </Accordion>
+  <Accordion title="Edit">
+    Grants the ability to edit and delete this page and any pages beneath it, regardless of ownership. Users with only Edit permission cannot create new pages.
+  </Accordion>
+  <Accordion title="Publish">
+    Grants the ability to publish and unpublish this page and its children. Without Publish permission, changes must be submitted for moderation. Publish permission is independent of Edit permission.
+  </Accordion>
+  <Accordion title="Bulk delete">
+    Allows deletion of pages that have descendants in a single operation. Must be combined with Add or Edit permission — it does not grant deletion rights on its own, only provides a shortcut.
+  </Accordion>
+  <Accordion title="Lock">
+    Grants the ability to lock this page (and pages beneath it), preventing further edits by other users.
+  </Accordion>
+  <Accordion title="Unlock">
+    Grants the ability to unlock this page even if it was locked by another user. Without this permission, only the user who applied the lock (and superusers) can unlock the page.
+  </Accordion>
+</AccordionGroup>
+
+<Note>
+Drafts can only be viewed by users who have either Edit or Publish permission.
+</Note>
+
+## Image and document permissions
+
+Images and documents follow the same ownership model as pages: the uploader is the owner, and a user with **Add** permission can edit items they own. Deletion is treated as equivalent to editing.
+
+### Collections
+
+Access to specific images and documents is controlled through **collections**. By default, all media belongs to the **root** collection. Permissions set on root apply to all collections; permissions set on other collections apply only to that collection and its sub-collections.
+
+The **choose** permission determines which collections are visible in the chooser interface used when inserting images or document links into pages. Typically all users receive choose permission on all collections.
+
+### Collection management permissions
+
+| Permission | Effect |
+|---|---|
+| Add | Create new sub-collections under this collection |
+| Edit | Rename the collection, move it in the tree, change document privacy settings |
+| Delete | Delete collections added beneath this one (only when empty and without sub-collections) |
+
+<Note>
+Users cannot move or delete the collection that was used to grant them collection management permissions.
+</Note>
+
+## FieldPanel and PanelGroup permissions
+
+You can restrict individual fields or entire panel groups to specific permission:
+
+```python
+# models.py
+
+from wagtail.admin.panels import FieldPanel, TabbedInterface, ObjectList
+
+class MyPage(Page):
+    secret_field = models.TextField()
+
+    content_panels = Page.content_panels + [
+        # Only users with the 'myapp.can_edit_secret' permission see this panel
+        FieldPanel('secret_field', permission='myapp.can_edit_secret'),
+    ]
+```
+
+The same `permission` keyword argument works on `TabbedInterface`, `ObjectList`, `FieldRowPanel`, and `MultiFieldPanel`.
+
+## Custom permissions
+
+Django's standard custom permission mechanism works in Wagtail. Define permissions in your model's `Meta.permissions`:
+
+```python
+# models.py
+
+class MyModel(models.Model):
+    class Meta:
+        permissions = [
+            ("can_feature", "Can feature this item"),
+        ]
+```
+
+Models registered with Wagtail (pages, snippets) have their permissions appear automatically in the Groups admin form. For other models, use the `register_permissions` hook:
+
+```python
+# wagtail_hooks.py
+
+from django.contrib.auth.models import Permission
+from wagtail import hooks
+
+@hooks.register('register_permissions')
+def register_permissions():
+    app = 'blog'
+    model = 'extramodelset'
+    return Permission.objects.filter(
+        content_type__app_label=app,
+        codename__in=[
+            f"view_{model}", f"add_{model}",
+            f"change_{model}", f"delete_{model}",
+        ]
+    )
+```
+
+### Admin-only custom permissions
+
+To create a custom permission not tied to any specific model, attach it to Wagtail's internal `Admin` model:
+
+```python
+from django.contrib.auth.models import Permission
+from django.contrib.contenttypes.models import ContentType
+from wagtail.admin.models import Admin
+
+content_type = ContentType.objects.get_for_model(Admin)
+permission = Permission.objects.create(
+    content_type=content_type,
+    codename="can_do_something",
+    name="Can do something",
+)
+```
+
+After registering it with `register_permissions`, it appears in the Groups form under **Other permissions**, alongside **Can access Wagtail admin**.
+
+## Restricting access in views
+
+Use Django's standard permission checks in your own views. For Wagtail page views, the recommended approach is to override `serve()` on the page model:
+
+```python
+# models.py
+
+from django.shortcuts import redirect
+from wagtail.models import Page
+
+class MembersOnlyPage(Page):
+    def serve(self, request, *args, **kwargs):
+        if not request.user.is_authenticated:
+            return redirect('/login/?next=' + request.path)
+        return super().serve(request, *args, **kwargs)
+```
+
+For admin views registered via the `register_admin_urls` hook, use Django's `@login_required` or `@permission_required` decorators:
+
+```python
+from django.contrib.auth.decorators import permission_required
+from django.http import HttpResponse
+from django.urls import path
+from wagtail import hooks
+
+@permission_required('myapp.can_do_something', raise_exception=True)
+def my_admin_view(request):
+    return HttpResponse("You have permission.")
+
+@hooks.register('register_admin_urls')
+def register_admin_urls():
+    return [path('my-view/', my_admin_view, name='my_admin_view')]
+```
+
+## Restricting access in templates
+
+Check permissions directly in templates using Django's `{{ perms }}` object:
+
+```html
+{% if perms.myapp.can_do_something %}
+    <a href="{% url 'my_admin_view' %}">Special action</a>
+{% endif %}
+```
+
+For page-level Wagtail permissions, check the user's page permissions object:
+
+```html
+{% with page_perms=page.permissions_for_user(request.user) %}
+    {% if page_perms.can_publish %}
+        <button>Publish</button>
+    {% endif %}
+{% endwith %}
+```
+
+Or in Python:
+
+```python
+# views.py
+
+page_permissions = page.permissions_for_user(request.user)
+
+if page_permissions.can_edit():
+    # show edit button
+    pass
+
+if page_permissions.can_publish():
+    # show publish button
+    pass
+```
